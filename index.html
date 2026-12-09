@@ -226,6 +226,10 @@
   .stat b { display: block; font-size: 28px; }
   .stat span { color: var(--muted); font-size: 13px; }
   .note { font-size: 13px; color: var(--muted); margin-top: 6px; }
+  .szgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .szgrid input[type=range] { width: 100%; accent-color: var(--navy); }
+  .prev { display: block; width: 100%; max-width: 330px; border: 1px dashed var(--line); background: #fff; margin-top: 8px; image-rendering: auto; }
+  .dot { flex: none; }
   .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--navy); color: #fff; padding: 12px 20px; border-radius: 14px; z-index: 200; max-width: 90vw; box-shadow: 0 8px 24px rgba(0,0,0,.3); }
 
   @media (max-width: 900px) {
@@ -242,7 +246,7 @@
   @media (max-width: 640px) {
     .brand { white-space: nowrap; }
     .pages { padding: 0 8px 10px; }
-    .topbar { gap: 6px; padding: 8px; } .brand small { display: none; } .chip { font-size: 12px; padding: 6px 10px; }
+    .topbar { gap: 6px; padding: 8px; } .brand small { display: none; } .chip { font-size: 12px; padding: 6px 10px; } #txtPr { max-width: 150px; overflow: hidden; text-overflow: ellipsis; } .brand { flex: none; }
     .grid { grid-template-columns: repeat(2, 1fr); gap: 8px; }
     .pc { padding: 6px; } .pc-name { font-size: 13px; } .price { font-size: 16px; }
     .sheet { padding: 16px; border-radius: 20px; overflow-x: hidden; }
@@ -252,6 +256,7 @@
     .back { border-radius: 18px; height: auto; }
     .tabs { flex-wrap: nowrap; overflow-x: auto; padding: 10px 10px 0; -webkit-overflow-scrolling: touch; }
     .tab { padding: 8px 14px; white-space: nowrap; flex: none; font-size: 14px; }
+    .szgrid { grid-template-columns: 1fr; }
     #tabBody { padding: 10px; overflow-x: hidden; }
     .row > .inp, .row > select { flex: 1 1 140px; min-width: 0; }
     .o-card { grid-template-columns: 48px 1fr; padding: 10px; gap: 8px; }
@@ -308,6 +313,7 @@
           <button class="tab" data-tab="products">สินค้า</button>
           <button class="tab" data-tab="report">สรุปยอด</button>
           <button class="tab" data-tab="settings">ตั้งค่า</button>
+          <button class="tab" data-tab="print">Print</button>
         </div>
         <div class="tabbody" id="tabBody"></div>
       </div>
@@ -575,14 +581,14 @@ function basketItems() {
 const totalOf = items => items.reduce((s, i) => s + i.qty * i.price, 0);
 // ของแถมอัตโนมัติ: โปสการ์ด = ซื้อคอลคริสมาสครบทุกชิ้น (ตามจำนวนชุดที่ครบ), กระเป๋า = ทุกๆ bagPer บาท เฉพาะคอลเก่า
 const promoOff = k => String(settings['off' + k] || '') === '1';
-function giftsFor(items) {
+function giftsFor(items, ignoreOff = false) {
   const out = [];
   const xm = products.filter(p => p.cat === 'xmas' && !p.hidden);
-  if (xm.length && !promoOff('Postcard')) {
+  if (xm.length && (ignoreOff || !promoOff('Postcard'))) {
     const n = Math.min(...xm.map(p => (items.find(i => i.id === p.id) || { qty: 0 }).qty));
     if (n > 0) out.push({ name: 'โปสการ์ด', qty: n });
   }
-  const bags = promoOff('Bag') ? 0 : Math.floor(items.filter(i => i.cat === 'old').reduce((s, i) => s + i.qty * i.price, 0) / bagPer());
+  const bags = (!ignoreOff && promoOff('Bag')) ? 0 : Math.floor(items.filter(i => i.cat === 'old').reduce((s, i) => s + i.qty * i.price, 0) / bagPer());
   if (bags > 0) out.push({ name: 'กระเป๋าของแถม', qty: bags });
   return out;
 }
@@ -898,15 +904,20 @@ const logoImg = new Image();
 const logoReady = new Promise(r => { logoImg.onload = r; logoImg.onerror = r; logoImg.src = LOGO; });
 const LINE_DOTS = 512;
 // ค่าเครื่องปริ้น (เก็บในเครื่องนี้)
+const numOr = (k, d, min = 0) => { const v = store.get(k); return v !== '' && v != null && Number.isFinite(Number(v)) && Number(v) >= min ? Number(v) : d; };
 const PS = {
-  delay: Number(store.get('p_delay')) >= 0 && store.get('p_delay') !== '' ? Number(store.get('p_delay')) : 10,
-  chunk: Number(store.get('p_chunk')) || 180,
-  contentW: Number(store.get('p_contentW')) || 440,
-  padLeft: Number(store.get('p_padLeft')) || 0,
-  feed: store.get('p_feed') !== '' ? Number(store.get('p_feed')) : 4,
+  delay: numOr('p_delay2', 25),          // หน่วงระหว่างก้อน (ms) — ค่าใหม่ 25 ปลอดภัยกว่าเดิม
+  chunk: numOr('p_chunk', 180, 20) || 180,
+  split: numOr('p_split', 0),            // แบ่งภาพเป็นก้อนละกี่แถว (0 = ก้อนเดียว)
+  contentW: numOr('p_contentW', 440, 256) || 440,
+  padLeft: numOr('p_padLeft', 0),
+  feed: numOr('p_feed', 4),
   compact: store.get('p_compact') === '1',
+  rs: numOr('p_rs', 100, 50) || 100,     // ขนาดตัวอักษรใบเสร็จ %
+  ps: numOr('p_ps', 100, 50) || 100,     // ขนาดตัวอักษรใบจัดของ %
 };
-const setPS = (k, v) => { PS[k] = v; store.set('p_' + k, typeof v === 'boolean' ? (v ? '1' : '0') : String(v)); };
+const PS_KEY = { delay: 'p_delay2' };
+const setPS = (k, v) => { PS[k] = v; store.set(PS_KEY[k] || ('p_' + k), typeof v === 'boolean' ? (v ? '1' : '0') : String(v)); };
 const paperW = () => Math.min(LINE_DOTS, Math.max(256, PS.contentW || 440));
 
 function fit(g, text, maxW) {
@@ -930,12 +941,12 @@ async function fontsReady() {
   try { await document.fonts.load("20px 'Kanit'"); await document.fonts.load("500 20px 'Kanit'"); await document.fonts.load("700 20px 'Kanit'"); } catch (e) {}
 }
 function renderReceipt(d) {
-  const canvas = document.createElement('canvas'), W = paperW(), M = 10, H0 = 2400;
-  canvas.width = W; canvas.height = H0;
+  const canvas = document.createElement('canvas'), PW = paperW(), S = PS.rs / 100, W = PW / S, M = 10, H0 = 4000;
+  canvas.width = PW; canvas.height = H0;
   const g = canvas.getContext('2d', { willReadFrequently: true });
-  g.fillStyle = '#fff'; g.fillRect(0, 0, W, H0); g.fillStyle = '#000'; g.strokeStyle = '#000';
+  g.fillStyle = '#fff'; g.fillRect(0, 0, PW, H0); g.fillStyle = '#000'; g.strokeStyle = '#000'; g.scale(S, S);
   let y = 8; const C = PS.compact, Gp = n => C ? Math.round(n * 0.7) : n;
-  const L = C ? 90 : 130;
+  const L = (C ? 90 : 130) / S;
   g.drawImage(logoImg, (W - L) / 2, y, L, L); y += L + Gp(30);
   g.textAlign = 'center'; g.font = F(700, 60);
   y += 40; g.fillText(`Number : ${d.queue ?? '-'}`, W / 2, y); y += Gp(14);
@@ -970,13 +981,13 @@ function renderReceipt(d) {
   while (fpx > 10 && Math.max(...FOOT.map(s => g.measureText(s).width)) > W - 2 * M) { fpx--; g.font = F(500, fpx); }
   FOOT.forEach(s => { g.fillText(s, W / 2, y); y += Math.round(fpx * (C ? 1.25 : 1.5)); });
   y += Gp(70);
-  return crop(canvas, g, W, y);
+  return crop(canvas, g, PW, Math.min(H0, Math.ceil(y * S)));
 }
 function renderPackSlip(d) {
-  const canvas = document.createElement('canvas'), W = paperW(), M = 10, H0 = 2400;
-  canvas.width = W; canvas.height = H0;
+  const canvas = document.createElement('canvas'), PW = paperW(), S = PS.ps / 100, W = PW / S, M = 10, H0 = 4000;
+  canvas.width = PW; canvas.height = H0;
   const g = canvas.getContext('2d', { willReadFrequently: true });
-  g.fillStyle = '#fff'; g.fillRect(0, 0, W, H0); g.fillStyle = '#000'; g.strokeStyle = '#000';
+  g.fillStyle = '#fff'; g.fillRect(0, 0, PW, H0); g.fillStyle = '#000'; g.strokeStyle = '#000'; g.scale(S, S);
   let y = 40; g.textAlign = 'left'; g.font = F(700, 38);
   g.fillText(`จัดของ หมายเลข ${d.queue ?? '-'}`, M, y); y += 38; g.font = F(500, 28);
   g.fillText(fit(g, d.name || '-', W - 2 * M), M, y); y += 12;
@@ -1002,7 +1013,7 @@ function renderPackSlip(d) {
   }
   y += 32; g.textAlign = 'left'; g.font = F(500, 26);
   g.fillText(`รวม ${d.lines.reduce((s, l) => s + l.qty, 0)} ชิ้น`, M, y); y += 30;
-  return crop(canvas, g, W, y);
+  return crop(canvas, g, PW, Math.min(H0, Math.ceil(y * S)));
 }
 function renderQrSlip(d) {
   const canvas = document.createElement('canvas'), W = paperW();
@@ -1034,6 +1045,7 @@ function setPrinterUi() {
   const on = !!printer.ch;
   $('dotPr').className = 'dot ' + (on ? 'on' : 'off');
   $('txtPr').textContent = on ? 'เครื่องปริ้น: เชื่อมแล้ว' : 'เครื่องปริ้น: ยังไม่เชื่อม (แตะเพื่อเชื่อม)';
+  if (printer.prUi && document.getElementById('prConnTxt')) printer.prUi();
 }
 async function connectPrinter() {
   if (!navigator.bluetooth) throw new Error('เบราว์เซอร์นี้ไม่รองรับ Web Bluetooth (ใช้ Chrome บน Android/คอม)');
@@ -1061,18 +1073,24 @@ $('chipPrinter').onclick = async () => {
 };
 async function m221Print(img) {
   const ch = printer.ch; if (!ch) throw new Error('ยังไม่ได้เชื่อมต่อเครื่องปริ้น');
+  const t0 = Date.now();
   const W = img.width, H = img.height, bpr = LINE_DOTS / 8, px = img.data;
   const padL = Math.max(0, Math.min(64, PS.padLeft || 0)), feed = Math.max(0, Math.min(20, PS.feed || 0));
-  const buf = new Uint8Array(2 + 8 + bpr * H + (feed ? 3 : 0));
-  let o = 0; buf.set([0x1b, 0x40], o); o += 2;
-  buf.set([0x1d, 0x76, 0x30, 0x00, bpr & 255, bpr >> 8, H & 255, H >> 8], o); o += 8;
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    const xx = x + padL; if (xx >= LINE_DOTS) break;
-    const i = (y * W + x) * 4;
-    if (0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2] < THRESH) buf[o + y * bpr + (xx >> 3)] |= 0x80 >> (xx & 7);
+  const step = PS.split > 0 ? PS.split : H;
+  const parts = [new Uint8Array([0x1b, 0x40])];
+  for (let y0 = 0; y0 < H; y0 += step) {
+    const h = Math.min(step, H - y0), b = new Uint8Array(8 + bpr * h);
+    b.set([0x1d, 0x76, 0x30, 0x00, bpr & 255, bpr >> 8, h & 255, h >> 8]);
+    for (let y = 0; y < h; y++) for (let x = 0; x < W; x++) {
+      const xx = x + padL; if (xx >= LINE_DOTS) break;
+      const i = ((y0 + y) * W + x) * 4;
+      if (0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2] < THRESH) b[8 + y * bpr + (xx >> 3)] |= 0x80 >> (xx & 7);
+    }
+    parts.push(b);
   }
-  o += bpr * H;
-  if (feed) buf.set([0x1b, 0x64, feed], o);
+  if (feed) parts.push(new Uint8Array([0x1b, 0x64, feed]));
+  const buf = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let o = 0; parts.forEach(p => { buf.set(p, o); o += p.length; });
   const size = PS.chunk || 180, dl = Math.max(0, PS.delay);
   const done = new Promise(r => { printer.waiter = r; });
   const WIN = 4; let sent = 0, acks = 0; printer.stalls = 0;
@@ -1088,9 +1106,13 @@ async function m221Print(img) {
     else { await ch.writeValue(part); sent++; acks = sent; }
   }
   printer.onAck = null;
+  const tSent = Date.now() - t0;
   await Promise.race([done, sleep(H * 6 + 4000)]);
   printer.waiter = null;
+  printer.last = { rows: H, bytes: buf.length, chunks: sent, sendMs: tSent, totalMs: Date.now() - t0, stalls: printer.stalls, at: Date.now() };
+  const el = document.getElementById('prStat'); if (el) el.textContent = prStatText();
 }
+const prStatText = () => { const l = printer.last; return l ? `ครั้งล่าสุด: ${l.rows} แถว · ${Math.round(l.bytes / 1024)} KB · ${l.chunks} ก้อน · ส่งเสร็จ ${(l.sendMs / 1000).toFixed(1)} วิ · รวม ${(l.totalMs / 1000).toFixed(1)} วิ · รอเครื่อง ${l.stalls} ครั้ง` : 'ยังไม่เคยปริ้นในรอบนี้'; };
 // คิวงานปริ้น (กันส่งชนกัน)
 let printChain = Promise.resolve();
 const enqueue = fn => {
@@ -1135,12 +1157,108 @@ $('tabs').onclick = e => { const b = e.target.closest('.tab'); if (!b) return; t
 // =====================================================================
 //  หลังบ้าน
 // =====================================================================
+// ---------- หน้า Print (ตั้งค่าเครื่องปริ้น + ขนาดตัวอักษร + ทดสอบ) ----------
+const PS_PRESETS = {
+  fast:   { delay: 10, chunk: 180, split: 0 },
+  normal: { delay: 25, chunk: 180, split: 0 },
+  safe:   { delay: 40, chunk: 100, split: 120 },
+};
+const SAMPLE_ORDER = () => ({ queue: 12, time: fmtTime(new Date()), name: 'คุณตัวอย่าง', paid: false, checker: '',
+  lines: [{ name: 'โปสการ์ด A', qty: 1, total: 50 }, { name: 'สติกเกอร์ไดคัท Christmas Collection 2026', qty: 2, total: 120 }, { name: 'ตุ๊กตาแมว Cookie by CreamBun x Juyiy', qty: 1, total: 450 }],
+  gifts: [{ name: 'โปสการ์ดแถม', qty: 1 }], total: 620 });
+function renderTestSlip() {
+  const W = paperW(), H0 = 1500, canvas = document.createElement('canvas');
+  canvas.width = W; canvas.height = H0;
+  const g = canvas.getContext('2d', { willReadFrequently: true });
+  g.fillStyle = '#fff'; g.fillRect(0, 0, W, H0); g.fillStyle = '#000'; g.strokeStyle = '#000';
+  let y = 34; g.textAlign = 'left'; g.font = F(700, 30); g.fillText('ทดสอบเครื่องปริ้น', 10, y); y += 30;
+  g.font = F(500, 18);
+  g.fillText(`delay ${PS.delay}ms · chunk ${PS.chunk} · split ${PS.split} · กว้าง ${PS.contentW} · ซ้าย ${PS.padLeft}`, 10, y); y += 14;
+  // ไม้บรรทัด: ขอบซ้าย/ขวาต้องเห็นครบ ถ้าขาดคือโดนตัด
+  g.fillRect(0, y, 4, 40); g.fillRect(W - 4, y, 4, 40);
+  for (let x = 0; x < W; x += 20) g.fillRect(x, y + (x % 100 === 0 ? 0 : 18), 2, x % 100 === 0 ? 40 : 22);
+  y += 52; g.font = F(500, 16); g.textAlign = 'left'; g.fillText('0', 6, y); g.textAlign = 'right'; g.fillText(String(W), W - 6, y); y += 12;
+  // แถบดำเต็มความกว้าง (ถ้าแถบขาดเป็นช่วงๆ = ส่งข้อมูลตก)
+  g.fillRect(0, y, W, 24); y += 36;
+  // ลายเส้นถี่ (ถ้าเละ/ซ้อน = ส่งเร็วเกิน)
+  for (let i = 0; i < 40; i++) g.fillRect(0, y + i * 3, W, 1); y += 130;
+  for (let i = 0; i < W; i += 4) g.fillRect(i, y, 2, 70); y += 84;
+  // ข้อความหลายขนาด
+  g.textAlign = 'left';
+  [[700, 38, 'Number : 12'], [500, 28, 'จัดของ หมายเลข 12'], [500, 22, 'Customer Name: ทดสอบ ภาษาไทย'], [500, 18, 'สติกเกอร์ไดคัท ตุ๊กตาแมว โปสการ์ด']].forEach(([w, px, t]) => {
+    g.font = F(w, px); y += px + 8; g.fillText(t, 10, y);
+  });
+  y += 24; g.fillRect(0, y, W, 2); y += 30;
+  g.font = F(500, 18); g.textAlign = 'center'; g.fillText('จบหน้าทดสอบ', W / 2, y); y += 30;
+  return crop(canvas, g, W, y);
+}
+const printTest = async () => { await fontsReady(); await printImg(renderTestSlip()); await sleep(300); };
+function renderPrintTab(body) {
+  const sel = (id, vals, cur, unit = '') => `<select class="inp" id="${id}">${vals.map(v => `<option value="${v}" ${v === cur ? 'selected' : ''}>${v}${unit}</option>`).join('')}</select>`;
+  const opt = (vals, cur) => vals.includes(cur) ? vals : [...vals, cur].sort((a, b) => a - b);
+  body.innerHTML = `
+  <div class="bcard"><h4>เครื่องปริ้น (เฉพาะเครื่องนี้)</h4>
+    <div class="row"><span class="dot" id="prDot"></span><b id="prConnTxt"></b><button class="btn dark" id="btnConnPr"></button></div>
+    <div class="row" style="margin-top:8px"><button class="btn" id="btnPrTest">ปริ้นหน้าทดสอบ</button><button class="btn sec" id="btnPrRcpt">ใบเสร็จตัวอย่าง</button><button class="btn sec" id="btnPrPack">ใบจัดของตัวอย่าง</button><button class="btn sec" id="btnTestQr">QR ทดสอบ ฿1</button></div>
+    <div class="note" id="prStat">${esc(prStatText())}</div></div>
+  <div class="bcard"><h4>การส่งข้อมูล (ถ้าตัวหนังสือซ้อน/เละ/ใบสั้น ให้ลองให้ช้าลง)</h4>
+    <div class="row"><button class="btn sec" data-preset="fast">เร็ว</button><button class="btn sec" data-preset="normal">ปกติ</button><button class="btn sec" data-preset="safe">ชัวร์สุด (ช้า)</button></div>
+    <div class="row">
+      <div><label class="field">ขนาดก้อนข้อมูล (ไบต์)</label>${sel('psChunk', opt([20, 100, 180, 240], PS.chunk), PS.chunk)}</div>
+      <div><label class="field">หน่วงระหว่างก้อน (ms)</label>${sel('psDelay', opt([0, 5, 10, 15, 20, 25, 30, 40, 60, 80], PS.delay), PS.delay)}</div>
+      <div><label class="field">แบ่งภาพเป็นก้อนละ (แถว, 0 = ไม่แบ่ง)</label>${sel('psSplit', opt([0, 50, 100, 120, 150, 200, 300], PS.split), PS.split)}</div></div>
+    <div class="row">
+      <div><label class="field">ความกว้างเนื้อหา (จุด, สูงสุด 512)</label><input class="inp" id="psW" type="number" min="256" max="512" step="8" value="${PS.contentW}"></div>
+      <div><label class="field">เว้นซ้าย (จุด)</label><input class="inp" id="psPad" type="number" min="0" max="64" step="2" value="${PS.padLeft}"></div>
+      <div><label class="field">เลื่อนกระดาษท้ายใบ (บรรทัด)</label><input class="inp" id="psFeed" type="number" min="0" max="20" value="${PS.feed}"></div></div>
+    <label class="chk" style="margin-top:10px"><input type="checkbox" id="psCompact" ${PS.compact ? 'checked' : ''}> ใบเสร็จแบบสั้น</label>
+    <div class="note">กระดาษ 57 มม.: เครื่องรับได้ราว 440 จุดจากขอบซ้าย ถ้าขอบขวาโดนตัดให้ลดความกว้าง ถ้าภาพเละ/ซ้อนให้เพิ่มค่าหน่วง ลดขนาดก้อน หรือแบ่งภาพเป็นก้อน (ลองกด "ชัวร์สุด" แล้วปริ้นหน้าทดสอบ) ค่าพวกนี้จำไว้ในเครื่องนี้</div></div>
+  <div class="bcard"><h4>ขนาดตัวอักษร</h4>
+    <div class="szgrid">
+      <div><label class="field">ใบเสร็จ: <b id="rsVal">${PS.rs}</b>%</label><input type="range" id="rsRange" min="70" max="160" step="5" value="${PS.rs}"><div class="row"><button class="btn sec" id="rsReset">รีเซ็ต 100%</button></div><canvas id="rsPrev" class="prev"></canvas></div>
+      <div><label class="field">ใบจัดของ: <b id="psVal">${PS.ps}</b>%</label><input type="range" id="psRange" min="70" max="160" step="5" value="${PS.ps}"><div class="row"><button class="btn sec" id="psReset">รีเซ็ต 100%</button></div><canvas id="psPrev" class="prev"></canvas></div></div>
+    <div class="note">ตัวอย่างด้านบนคือภาพที่จะปริ้นจริง (ตามความกว้างกระดาษที่ตั้งไว้) เลื่อนแล้วเห็นผลทันที ขยายแล้วใบจะยาวขึ้น</div></div>`;
+  const connUi = () => { const on = !!printer.ch; $('prDot').className = 'dot ' + (on ? 'on' : 'off'); $('prConnTxt').textContent = on ? 'เชื่อมแล้ว' : 'ยังไม่ได้เชื่อม'; $('btnConnPr').textContent = on ? 'ตัดการเชื่อมต่อ' : 'เชื่อมต่อเครื่องปริ้น'; };
+  printer.prUi = connUi; connUi();
+  $('btnConnPr').onclick = () => $('chipPrinter').click();
+  $('btnPrTest').onclick = () => doPrint(printTest, 'ปริ้นหน้าทดสอบแล้ว');
+  $('btnPrRcpt').onclick = () => doPrint(() => printReceipt(SAMPLE_ORDER()), 'ปริ้นใบเสร็จตัวอย่างแล้ว');
+  $('btnPrPack').onclick = () => doPrint(() => printPack(SAMPLE_ORDER()), 'ปริ้นใบจัดของตัวอย่างแล้ว');
+  $('btnTestQr').onclick = () => { if (!qrBase || !qrlib) return toast('ยังสร้าง QR ไม่ได้'); doPrint(() => printQrOnly({ queue: 0, name: 'ทดสอบ', total: 1 }), 'ปริ้น QR ทดสอบแล้ว'); };
+  const fillSel = (id, v) => { const e = $(id); if (![...e.options].some(o => Number(o.value) === v)) e.add(new Option(v, v)); e.value = String(v); };
+  body.querySelectorAll('[data-preset]').forEach(b => b.onclick = () => {
+    const v = PS_PRESETS[b.dataset.preset]; setPS('delay', v.delay); setPS('chunk', v.chunk); setPS('split', v.split);
+    fillSel('psDelay', v.delay); fillSel('psChunk', v.chunk); fillSel('psSplit', v.split); toast('ตั้งค่าแล้ว: ' + b.textContent);
+  });
+  $('psChunk').onchange = e => setPS('chunk', Number(e.target.value));
+  $('psDelay').onchange = e => setPS('delay', Number(e.target.value));
+  $('psSplit').onchange = e => setPS('split', Number(e.target.value));
+  $('psW').onchange = e => { setPS('contentW', Math.min(512, Math.max(256, Number(e.target.value) || 440))); prev(); };
+  $('psPad').onchange = e => setPS('padLeft', Math.max(0, Number(e.target.value) || 0));
+  $('psFeed').onchange = e => setPS('feed', Math.max(0, Number(e.target.value) || 0));
+  $('psCompact').onchange = e => { setPS('compact', e.target.checked); prev(); };
+  let pt = null;
+  async function prev() {
+    await fontsReady();
+    [['rsPrev', renderReceipt], ['psPrev', renderPackSlip]].forEach(([id, fn]) => {
+      const cv = $(id); if (!cv) return; const im = fn(SAMPLE_ORDER());
+      cv.width = im.width; cv.height = im.height; cv.getContext('2d').putImageData(im, 0, 0);
+    });
+  }
+  const sched = () => { clearTimeout(pt); pt = setTimeout(prev, 120); };
+  $('rsRange').oninput = e => { setPS('rs', Number(e.target.value)); $('rsVal').textContent = PS.rs; sched(); };
+  $('psRange').oninput = e => { setPS('ps', Number(e.target.value)); $('psVal').textContent = PS.ps; sched(); };
+  $('rsReset').onclick = () => { setPS('rs', 100); $('rsRange').value = 100; $('rsVal').textContent = 100; prev(); };
+  $('psReset').onclick = () => { setPS('ps', 100); $('psRange').value = 100; $('psVal').textContent = 100; prev(); };
+  prev();
+}
 function renderTab() {
   const body = $('tabBody'), sc = body.scrollTop;
   if (tab === 'orders') renderOrdersTab(body);
   else if (tab === 'products') { if (!document.activeElement || !body.contains(document.activeElement)) renderProductsTab(body); }
   else if (tab === 'report') renderReport(body);
   else if (tab === 'settings') { if (!body.querySelector('#setUrl')) renderSettings(body); }
+  else if (tab === 'print') { if (!body.querySelector('#psDelay')) renderPrintTab(body); }
   body.scrollTop = sc;
 }
 // ---------- ออเดอร์ ----------
@@ -1171,7 +1289,7 @@ function renderOrdersTab(body) {
       <div class="o-actions">
         <button class="btn" data-a="paid">${o.paid ? 'ยกเลิกรับยอด' : 'ติ๊กรับยอด'}</button>
         <button class="btn dark" data-a="rcpt">🧾 ใบเสร็จ</button><button class="btn sec" data-a="pack">ใบจัดของ</button>
-        <button class="btn sec" data-a="qr">QR</button><button class="btn ${o.cancelled ? 'sec' : 'red'}" data-a="cx">${o.cancelled ? 'กู้คืน' : 'ยกเลิก'}</button></div>`;
+        <button class="btn sec" data-a="qr">QR</button><button class="btn sec" data-a="edit">✏️ แก้ไข</button><button class="btn ${o.cancelled ? 'sec' : 'red'}" data-a="cx">${o.cancelled ? 'กู้คืน' : 'ยกเลิก'}</button></div>`;
     el.querySelectorAll('[data-a]').forEach(b => b.onclick = () => orderAction(o, b.dataset.a));
     box.appendChild(el);
   });
@@ -1190,11 +1308,74 @@ async function orderAction(o, a) {
     } else if (a === 'rcpt') {
       await doPrint(async () => { await printReceipt(printable(o)); await api('markOrder', { row: o.row, field: 'receipt', value: '1' }); await load(true); }, 'ปริ้นใบเสร็จแล้ว');
     } else if (a === 'pack') await doPrint(() => printPack(printable(o)), 'ปริ้นใบจัดของแล้ว');
-    else if (a === 'qr') {
-      if (!qrBase || !qrlib) return toast('ยังสร้าง QR ไม่ได้');
-      await doPrint(() => printQrOnly(printable(o)), 'ปริ้น QR แล้ว');
-    }
+    else if (a === 'qr') showQrPopup(o);
+    else if (a === 'edit') openEditOrder(o);
   } catch (e) { toast('ไม่สำเร็จ: ' + e.message, 4000); }
+}
+// ---------- QR pop-up (หลังบ้าน) ----------
+function showQrPopup(o) {
+  if (!qrBase || !qrlib) return toast('ยังสร้าง QR ไม่ได้ (โหลดไลบรารี QR ไม่สำเร็จ หรือยังไม่มี QR ร้าน)', 3500);
+  const m = document.createElement('div'); m.className = 'modal'; m.id = 'qrPop'; m.style.zIndex = 150;
+  m.innerHTML = `<div class="sheet" style="width:min(440px,100%)"><button class="xbtn" data-x>×</button>
+    <div class="qrbox"><div class="qr-title">คิว ${o.queue}${o.name ? ' · ' + esc(o.name) : ''}</div><div class="qr-amt">${baht(o.total)}</div><canvas id="qrPopCv"></canvas><div class="qr-note">พร้อมเพย์ · ยอดล็อกอัตโนมัติ ให้ลูกค้าสแกนด้วยแอปธนาคาร</div></div></div>`;
+  m.onclick = e => { if (e.target === m || e.target.closest('[data-x]')) m.remove(); };
+  document.body.appendChild(m);
+  drawQr(m.querySelector('#qrPopCv'), makeDynamicQR(qrBase, o.total));
+}
+
+// ---------- แก้ไขออเดอร์ (หลังบ้าน) ----------
+function openEditOrder(o) {
+  const items = o.items.map(i => ({ id: i.id, name: i.name, price: Number(i.price) || 0, qty: Number(i.qty) || 0, cat: i.cat || (pById(i.id) || {}).cat || '' }));
+  const origQty = {}; o.items.forEach(i => { origQty[i.id] = (origQty[i.id] || 0) + (Number(i.qty) || 0); });
+  let gifts = (o.gifts || []).map(g => ({ ...g }));
+  const m = document.createElement('div'); m.className = 'modal'; m.id = 'editPop'; m.style.zIndex = 150;
+  m.innerHTML = `<div class="sheet" style="width:min(560px,100%)"><button class="xbtn" data-x>×</button>
+    <h3 style="margin-top:0">แก้ไขออเดอร์ · คิว ${o.queue}</h3>
+    ${o.paid ? '<div class="warn-bar" style="margin-bottom:8px"><span>ออเดอร์นี้ติ๊กรับยอดแล้ว ถ้าแก้ยอดอย่าลืมเช็กกับลูกค้า</span></div>' : ''}
+    <label class="field">ชื่อลูกค้า</label><input class="inp w" id="edName" value="${esc(o.name || '')}" placeholder="ชื่อ (ไม่บังคับ)">
+    <label class="field">รายการสินค้า</label><div id="edItems"></div>
+    <div class="row" style="margin-top:8px"><select class="inp" id="edAdd" style="flex:1;min-width:0"></select><button class="btn sec" id="edAddBtn">+ เพิ่ม</button></div>
+    <label class="field">ของแถม (คำนวณใหม่ทุกครั้งที่แก้รายการ ปรับเองได้)</label><div id="edGifts"></div>
+    <div class="s-total" style="margin-top:10px"><span>ยอดรวม</span><span id="edTotal"></span></div>
+    <div class="row" style="margin-top:12px"><button class="btn ok" id="edSave" style="flex:1">บันทึก</button><button class="btn sec" data-x>ยกเลิก</button></div>
+    <div class="note" id="edErr" style="color:var(--red)"></div></div>`;
+  document.body.appendChild(m);
+  const $e = id => m.querySelector('#' + id);
+  const stockHint = it => { const p = pById(it.id); if (!p || p.stock === '' || p.stock == null) return ''; const left = Number(p.stock) - (p.sold || 0) + (origQty[it.id] || 0); return it.qty > left ? `<span class="tag y">เกินสต็อก (เหลือ ${Math.max(0, left)})</span>` : ''; };
+  const regift = () => { gifts = giftsFor(items.filter(i => i.qty > 0), true); };
+  function draw() {
+    $e('edItems').innerHTML = items.length ? items.map((it, k) => `<div class="row" style="justify-content:space-between;align-items:center;margin:4px 0;flex-wrap:nowrap">
+        <div style="min-width:0;flex:1"><div style="font-weight:500">${esc(it.name)}</div><div class="note" style="margin:0">${baht(it.price)} ${stockHint(it)}</div></div>
+        <div class="row" style="flex-wrap:nowrap;gap:6px"><button class="btn sec" data-d="${k}" data-v="-1">−</button><b style="min-width:26px;text-align:center">${it.qty}</b><button class="btn sec" data-d="${k}" data-v="1">+</button><button class="btn red" data-rm="${k}">✕</button></div></div>`).join('')
+      : '<div class="note">ไม่มีสินค้า (ถ้าไม่เอาออเดอร์นี้แล้ว ให้กดยกเลิกออเดอร์แทน)</div>';
+    $e('edGifts').innerHTML = gifts.length ? gifts.map((g, k) => `<div class="row" style="justify-content:space-between;align-items:center;margin:4px 0;flex-wrap:nowrap"><span>🎁 ${esc(g.name)}</span>
+        <div class="row" style="flex-wrap:nowrap;gap:6px"><button class="btn sec" data-g="${k}" data-v="-1">−</button><b style="min-width:26px;text-align:center">${g.qty}</b><button class="btn sec" data-g="${k}" data-v="1">+</button></div></div>`).join('') : '<div class="note">ไม่มีของแถม</div>';
+    $e('edTotal').textContent = baht(totalOf(items));
+    const have = new Set(items.map(i => i.id));
+    $e('edAdd').innerHTML = '<option value="">เลือกสินค้าที่จะเพิ่ม…</option>' + products.slice().sort((a, b) => a.sort - b.sort).filter(p => !have.has(p.id)).map(p => `<option value="${esc(p.id)}">${esc(p.name)} · ${baht(p.price)}</option>`).join('');
+  }
+  m.onclick = e => {
+    if (e.target === m || e.target.closest('[data-x]')) return m.remove();
+    const d = e.target.closest('[data-d]'), rm = e.target.closest('[data-rm]'), g = e.target.closest('[data-g]');
+    if (d) { const it = items[Number(d.dataset.d)]; it.qty = Math.max(1, Math.min(99, it.qty + Number(d.dataset.v))); regift(); draw(); }
+    else if (rm) { items.splice(Number(rm.dataset.rm), 1); regift(); draw(); }
+    else if (g) { const x = gifts[Number(g.dataset.g)]; x.qty = Math.max(0, Math.min(99, x.qty + Number(g.dataset.v))); draw(); }
+  };
+  $e('edAddBtn').onclick = () => {
+    const id = $e('edAdd').value; const p = id && pById(id); if (!p) return;
+    items.push({ id: p.id, name: p.name, price: p.price, qty: 1, cat: p.cat }); regift(); draw();
+  };
+  $e('edSave').onclick = async () => {
+    const list = items.filter(i => i.qty > 0);
+    if (!list.length) { $e('edErr').textContent = 'ต้องมีสินค้าอย่างน้อย 1 รายการ'; return; }
+    const btn = $e('edSave'); btn.disabled = true; $e('edErr').textContent = '';
+    try {
+      const data = { row: o.row, name: $e('edName').value.trim(), items: list, total: totalOf(list), gifts: gifts.filter(g => g.qty > 0) };
+      await api('saveOrder', { data: JSON.stringify(data) });
+      m.remove(); await load(true); toast(`แก้ไขออเดอร์คิว ${o.queue} แล้ว (ถ้าจะให้ลูกค้าได้ใบใหม่ กดปริ้นใบเสร็จอีกครั้ง)`, 4000);
+    } catch (e) { btn.disabled = false; $e('edErr').textContent = 'ไม่สำเร็จ: ' + e.message; }
+  };
+  draw();
 }
 function pickChecker() {
   return new Promise(res => {
@@ -1277,16 +1458,7 @@ function renderSettings(body) {
   <div class="bcard"><h4>QR รับเงิน</h4>
     <div class="note" id="qrNote" style="margin:0 0 8px"></div>
     <div class="row"><input type="file" id="qrFile" accept="image/*"><button class="btn sec" id="qrReset">ใช้ QR ที่ฝังไว้</button></div>
-    <div class="note">เลือกรูป QR พร้อมเพย์ของร้านที่เห็นชัดๆ ระบบอ่านรหัสแล้วใส่ยอดล็อกให้ทุกบิล (บันทึกลงชีต ใช้ร่วมกันทุกเครื่อง)</div></div>
-  <div class="bcard"><h4>เครื่องปริ้น (เฉพาะเครื่องนี้)</h4>
-    <div class="row"><button class="btn dark" id="btnConnPr">เชื่อมต่อเครื่องปริ้น</button><button class="btn sec" id="btnTestQr">ปริ้น QR ทดสอบ ฿1</button></div>
-    <div class="row">
-      <div><label class="field">หน่วงระหว่างก้อน (ms) ยิ่งน้อยยิ่งเร็ว</label><select class="inp" id="psDelay">${[0, 5, 10, 15, 20, 25, 30, 40].map(v => `<option ${v === PS.delay ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
-      <div><label class="field">ความกว้างเนื้อหา (จุด, สูงสุด 512)</label><input class="inp" id="psW" type="number" min="256" max="512" step="8" value="${PS.contentW}"></div>
-      <div><label class="field">เว้นซ้าย (จุด)</label><input class="inp" id="psPad" type="number" min="0" max="64" step="2" value="${PS.padLeft}"></div>
-      <div><label class="field">เลื่อนกระดาษท้ายใบ (บรรทัด)</label><input class="inp" id="psFeed" type="number" min="0" max="20" value="${PS.feed}"></div></div>
-    <label class="chk" style="margin-top:10px"><input type="checkbox" id="psCompact" ${PS.compact ? 'checked' : ''}> ใบเสร็จแบบสั้น</label>
-    <div class="note">กระดาษ 57 มม.: เครื่องรับได้ราว 440 จุดจากขอบซ้าย ถ้าขอบขวาโดนตัดให้ลดความกว้าง ถ้าภาพเละให้เพิ่มค่าหน่วง ค่าพวกนี้จำไว้ในเครื่องนี้</div></div>`;
+    <div class="note">เลือกรูป QR พร้อมเพย์ของร้านที่เห็นชัดๆ ระบบอ่านรหัสแล้วใส่ยอดล็อกให้ทุกบิล (บันทึกลงชีต ใช้ร่วมกันทุกเครื่อง)</div></div>`;
   $('btnSaveConn').onclick = async () => {
     cfg.url = $('setUrl').value.trim(); cfg.key = $('setKey').value.trim(); store.set('url', cfg.url); store.set('key', cfg.key);
     await load(false); renderSettings($('tabBody')); toast(demoMode() ? 'ล้างลิงก์แล้ว กลับเป็นโหมดทดลอง' : 'โหลดข้อมูลจากชีตแล้ว');
@@ -1313,13 +1485,6 @@ function renderSettings(body) {
     } catch (err) { $('qrNote').textContent = 'ไม่สำเร็จ: ' + err.message; }
   };
   $('qrReset').onclick = async () => { try { await api('setSetting', { k: 'qrPayload', v: '' }); settings.qrPayload = ''; refreshQrBase(); qrNote(); $('qrFile').value = ''; toast('กลับไปใช้ QR ที่ฝังไว้'); } catch (e) { toast('ไม่สำเร็จ: ' + e.message, 4000); } };
-  $('btnConnPr').onclick = () => $('chipPrinter').click();
-  $('btnTestQr').onclick = () => doPrint(() => printQrOnly({ queue: 0, name: 'ทดสอบ', total: 1 }), 'ปริ้น QR ทดสอบแล้ว');
-  $('psDelay').onchange = e => setPS('delay', Number(e.target.value));
-  $('psW').onchange = e => setPS('contentW', Math.min(512, Math.max(256, Number(e.target.value) || 440)));
-  $('psPad').onchange = e => setPS('padLeft', Math.max(0, Number(e.target.value) || 0));
-  $('psFeed').onchange = e => setPS('feed', Math.max(0, Number(e.target.value) || 0));
-  $('psCompact').onchange = e => setPS('compact', e.target.checked);
 }
 
 // =====================================================================
