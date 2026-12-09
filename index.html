@@ -928,9 +928,9 @@ function renderReceipt(d) {
   let y = 8; const C = PS.compact, Gp = n => C ? Math.round(n * 0.7) : n;
   const L = C ? 90 : 130;
   g.drawImage(logoImg, (W - L) / 2, y, L, L); y += L + Gp(30);
-  g.textAlign = 'center'; g.font = F(500, 22);
-  g.fillText(`Number : ${d.queue ?? '-'}  [${d.time}]`, W / 2, y); y += Gp(46);
-  g.font = F(700, 38); g.fillText('Order Juyiy', W / 2, y); y += Gp(38);
+  g.textAlign = 'center'; g.font = F(700, 60);
+  y += 40; g.fillText(`Number : ${d.queue ?? '-'}`, W / 2, y); y += Gp(14);
+  g.font = F(500, 24); y += 26; g.fillText(`[${d.time}]`, W / 2, y); y += Gp(34);
   g.textAlign = 'left'; g.font = F(500, 22);
   g.fillText(fit(g, 'Customer Name: ' + (d.name || ''), W - 2 * M), M, y); y += 10;
   g.lineWidth = 2; g.beginPath(); g.moveTo(M, y); g.lineTo(W - M, y); g.stroke(); y += 14;
@@ -964,35 +964,35 @@ function renderReceipt(d) {
   return crop(canvas, g, W, y);
 }
 function renderPackSlip(d) {
-  const canvas = document.createElement('canvas'), W = paperW(), M = 10, H0 = 1400;
+  const canvas = document.createElement('canvas'), W = paperW(), M = 10, H0 = 1800;
   canvas.width = W; canvas.height = H0;
   const g = canvas.getContext('2d', { willReadFrequently: true });
   g.fillStyle = '#fff'; g.fillRect(0, 0, W, H0); g.fillStyle = '#000'; g.strokeStyle = '#000';
-  let y = 30; g.textAlign = 'left'; g.font = F(700, 28);
-  g.fillText(`จัดของ หมายเลข ${d.queue ?? '-'}`, M, y); y += 28; g.font = F(500, 20);
+  let y = 34; g.textAlign = 'left'; g.font = F(700, 32);
+  g.fillText(`จัดของ หมายเลข ${d.queue ?? '-'}`, M, y); y += 32; g.font = F(500, 24);
   g.fillText(fit(g, d.name || '-', W - 2 * M), M, y); y += 10;
   g.lineWidth = 2; g.beginPath(); g.moveTo(M, y); g.lineTo(W - M, y); g.stroke(); y += 8;
-  const nameW = W - 2 * M - 36 - 56; g.lineWidth = 1.5;
+  const nameW = W - 2 * M - 42 - 64; g.lineWidth = 1.5;
   d.lines.forEach(it => {
-    g.font = F(500, 20);
+    g.font = F(500, 24);
     const ls = wrap(g, it.name, nameW, 2);
-    g.strokeRect(M + 2, y + 8, 20, 20);
-    g.textAlign = 'left'; ls.forEach((s, k) => g.fillText(s, M + 36, y + 26 + k * 27));
-    g.textAlign = 'right'; g.font = F(700, 22); g.fillText('x' + it.qty, W - M - 2, y + 26);
-    y += ls.length * 27 + 12;
+    g.strokeRect(M + 2, y + 9, 24, 24);
+    g.textAlign = 'left'; ls.forEach((s, k) => g.fillText(s, M + 42, y + 30 + k * 31));
+    g.textAlign = 'right'; g.font = F(700, 26); g.fillText('x' + it.qty, W - M - 2, y + 30);
+    y += ls.length * 31 + 12;
   });
   y += 8; g.lineWidth = 2; g.beginPath(); g.moveTo(M, y); g.lineTo(W - M, y); g.stroke();
   if (d.gifts.length) {
-    y += 28; g.textAlign = 'left'; g.font = F(700, 22); g.fillText('ของแถม', M, y); g.lineWidth = 1.5;
+    y += 32; g.textAlign = 'left'; g.font = F(700, 26); g.fillText('ของแถม', M, y); g.lineWidth = 1.5;
     d.gifts.forEach(gf => {
-      y += 8; g.strokeRect(M + 2, y + 8, 20, 20);
-      g.textAlign = 'left'; g.font = F(500, 20); g.fillText(gf.name, M + 36, y + 26);
-      g.textAlign = 'right'; g.font = F(700, 22); g.fillText('x' + gf.qty, W - M - 2, y + 26); y += 30;
+      y += 8; g.strokeRect(M + 2, y + 9, 24, 24);
+      g.textAlign = 'left'; g.font = F(500, 24); g.fillText(gf.name, M + 42, y + 30);
+      g.textAlign = 'right'; g.font = F(700, 26); g.fillText('x' + gf.qty, W - M - 2, y + 30); y += 36;
     });
     y += 4; g.lineWidth = 2; g.beginPath(); g.moveTo(M, y); g.lineTo(W - M, y); g.stroke();
   }
-  y += 24; g.textAlign = 'left'; g.font = F(500, 18);
-  g.fillText(`รวม ${d.lines.reduce((s, l) => s + l.qty, 0)} ชิ้น`, M, y); y += 24;
+  y += 28; g.textAlign = 'left'; g.font = F(500, 22);
+  g.fillText(`รวม ${d.lines.reduce((s, l) => s + l.qty, 0)} ชิ้น`, M, y); y += 28;
   return crop(canvas, g, W, y);
 }
 function renderQrSlip(d) {
