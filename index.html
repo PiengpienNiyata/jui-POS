@@ -153,6 +153,11 @@
   .promo-wrap { position: relative; width: min(440px, 94vw); }
   .promo-wrap .xbtn { z-index: 50; top: -10px; right: -6px; background: #fff; box-shadow: 0 2px 10px rgba(0,0,0,.25); }
   .pstack { position: relative; width: 100%; aspect-ratio: 3 / 4; touch-action: pan-y; }
+  #promoModal.top { z-index: 5000; }
+  .pcard.plain { border-radius: 18px; background: #fff; }
+  .pcard.plain .pimg { background: #fff; }
+  .pcard.plain .pimg > img { object-fit: contain; }
+  .pwait { font-size: 14px; color: #7a6a3a; }
   .pcard { position: absolute; inset: 0; background: #fff; border-radius: 28px; box-shadow: 0 14px 40px rgba(0,0,0,.3); overflow: hidden; display: flex; flex-direction: column; transition: transform .28s ease, opacity .28s ease; user-select: none; will-change: transform; }
   .pcard.drag { transition: none; }
   .pimg { flex: 1; min-height: 0; background: var(--yellow); display: grid; place-items: center; position: relative; overflow: hidden; }
@@ -439,7 +444,7 @@
 // =====================================================================
 //  ตั้งค่าที่แก้ได้ตรงนี้
 // =====================================================================
-const API_URL_DEFAULT = 'https://script.google.com/macros/s/AKfycbxwsMdAk-X4h2HOt_PWTkl_SxfnMYOZV31chCpsNEoOlAvr6tzZ4jlitMORRi_kxkmlpA/exec';   // ลิงก์เว็บแอป (Apps Script) ฝังไว้แล้ว ทุกเครื่องเปิดมาก็ต่อชีตเลย
+const API_URL_DEFAULT = 'https://script.google.com/macros/s/AKfycbyeETp8Y2z8c63k8dOagfi_okHwdlvmhB8F3Kwq7l8z_EKXJQXTOTv95mrtjGuiyImPKQ/exec';   // ลิงก์เว็บแอป (Apps Script) ฝังไว้แล้ว ทุกเครื่องเปิดมาก็ต่อชีตเลย
 const API_KEY_DEFAULT = 'PAENG-WANT-BONUS';   // รหัสลับ ต้องตรงกับ API_KEY ใน Code.gs
 const POLL_MS = 15000;               // ดึงสต็อก/สถานะจากชีตใหม่ทุกกี่ ms
 // Collection ตั้งต้น (ข้อมูลเดิมก่อนมีระบบ Event) — 'xmas' = ชุดที่ซื้อครบแล้วได้โปสการ์ด, 'old' = ชุดที่ซื้อครบทุก ฿ แล้วได้กระเป๋า
@@ -530,7 +535,7 @@ const imgPut = (k, d) => { imgMem[k] = d; store.set('im_' + k, d); };
 function fetchImg(k) {
   if (imgBusy.has(k) || demoMode()) return; imgBusy.add(k);
   apiRaw('img', { k }).then(r => {
-    setTimeout(() => { if (Loading.shown) redrawLoadUi(); }, 0);
+    setTimeout(() => { if (Loading.shown) redrawLoadUi(); if (!$('promoModal').classList.contains('hidden')) buildPromo(); }, 0);
     if (!r.data) return; imgPut(k, r.data);
     document.querySelectorAll(`[data-imgk="${k}"]`).forEach(el => { const im = document.createElement('img'); im.className = el.dataset.cls || ''; im.src = r.data; im.alt = ''; im.dataset.ph = el.textContent; el.replaceWith(im); });
   }).catch(() => {}).finally(() => imgBusy.delete(k));
@@ -676,10 +681,21 @@ function spinHtml(c) {
 const spinSrc = c => c.img ? imgSrc({ img: c.img }) : '';
 function redrawLoadUi() { $('loadSpin').innerHTML = spinHtml({ ...SPIN, imgSrc: spinSrc(SPIN) }); $('loadText').textContent = SPIN.text; }
 function applySpin() { SPIN = spinCfg(settings); store.set('spin', JSON.stringify({ spinType: SPIN.type, spinSpin: SPIN.spin ? '1' : '0', spinText: SPIN.text, spinSize: SPIN.size, spinColor: SPIN.color, spinImg: SPIN.img })); if (Loading.shown) redrawLoadUi(); }   // จำค่าล่าสุดในเครื่อง ตอนเปิดหน้าครั้งต่อไป Spinner แรกจะเป็นแบบที่ตั้งไว้ทันที (ไม่ต้องรอโหลดจากชีต)
+// งานบันทึก (หลังบ้าน) ให้เซิร์ฟเวอร์ส่งข้อมูลล่าสุดกลับมาพร้อมกันเลย (boot=1) ไม่ต้องยิงโหลดซ้ำอีกรอบ — Code.gs เก่าไม่รู้จักก็แค่ไม่ส่งมา แล้วโหลดแยกเหมือนเดิม
+const BOOT_ACTIONS = new Set(['saveProduct', 'deleteProduct', 'saveEvent', 'saveCollection', 'deleteCollection', 'savePromo', 'deletePromo', 'markOrder']);
+let bootAtW = 0;   // เวลาล่าสุดที่ได้ข้อมูลใหม่แนบมากับงานบันทึก
 async function api(action, params = {}, opts = {}) {
   const quiet = !!opts.quiet || action === 'img' || demoMode();
   if (!quiet) Loading.start();
-  try { return await apiLogged(action, params); } finally { if (!quiet) Loading.end(); }
+  try {
+    if (BOOT_ACTIONS.has(action) && !demoMode()) params = { ...params, boot: '1', ...(chosenEvent ? { event: chosenEvent } : {}) };
+    const r = await apiLogged(action, params);
+    if (r && r.boot) {
+      const b = r.boot; delete r.boot;
+      if (printingN > 0) reloadAfterPrint = true; else { applyBoot(b); bootAtW = Date.now(); }
+    }
+    return r;
+  } finally { if (!quiet) Loading.end(); }
 }
 async function apiLogged(action, params = {}) {
   const t0 = Date.now(), ms = () => (Date.now() - t0) + 'ms';
@@ -706,10 +722,8 @@ function setNet(state, text) {
   $('dotNet').className = 'dot ' + (state === true ? 'on' : state === false ? 'off' : 'warn');
   $('txtNet').textContent = text;
 }
-async function load(silent, quiet) {
-  if (printingN > 0) { reloadAfterPrint = true; return; }   // ระหว่างปริ้นไม่โหลด/วาดหน้าใหม่ (กันหน้าค้างจนข้อมูลส่งไม่ทัน ตัวหนังสือซ้อน)
-  try {
-    const j = await api('boot', chosenEvent ? { event: chosenEvent } : {}, { quiet });
+let bootFresh = false;   // true เมื่อได้ข้อมูลสดจากชีตแล้ว (ก่อนหน้านั้นแสดงจากแคชในเครื่อง)
+function applyBoot(j) {
     events = (j.events && j.events.length) ? j.events : [LEGACY_EVENT];
     collections = j.collections || LEGACY_COLS.slice();
     curEvent = j.event || events[0].id; hasEvents = !!j.events;
@@ -717,13 +731,21 @@ async function load(silent, quiet) {
     products = j.products; orders = j.orders.map(o => ({ ...o, time: fmtTime(o.time) })); settings = { ...DEFAULT_SETTINGS, ...j.settings };
     promos = hasPromos ? j.promos.map(normPromo) : legacyPromos();
     applySpin();
-    prefetchPromoImgs();
+    prefetchPromoImgs(); setTimeout(maybeOpenPromos, 0);
     setNet(demoMode() ? null : true, demoMode() ? 'โหมดทดลอง (ยังไม่ต่อชีต)' : 'ออนไลน์');
     $('banner').classList.toggle('hidden', !demoMode());
     $('banner').textContent = 'โหมดทดลอง: ยังไม่ได้ต่อ Google Sheet ออเดอร์จะหายเมื่อรีเฟรชหน้า ใส่ลิงก์ได้ที่ หลังบ้าน > ตั้งค่า';
     refreshQrBase(); pruneImgCache();
     renderEventUi();
     onDataChanged();
+}
+async function load(silent, quiet) {
+  if (printingN > 0) { reloadAfterPrint = true; return; }   // ระหว่างปริ้นไม่โหลด/วาดหน้าใหม่ (กันหน้าค้างจนข้อมูลส่งไม่ทัน ตัวหนังสือซ้อน)
+  if (Date.now() - bootAtW < 2500 && (!chosenEvent || chosenEvent === curEvent)) return;   // เพิ่งได้ข้อมูลสดมากับงานบันทึก ไม่ต้องโหลดซ้ำ
+  try {
+    const j = await api('boot', chosenEvent ? { event: chosenEvent } : {}, { quiet });
+    applyBoot(j); bootFresh = true;
+    if (!demoMode()) { try { const c = { ...j, orders: [] }; store.set('boot', JSON.stringify(c)); } catch (e) {} }   // เก็บไว้เปิดหน้าเว็บครั้งหน้าให้เห็นสินค้าทันที
   } catch (e) {
     setNet(false, 'ออฟไลน์');
     if (!silent) toast('โหลดไม่สำเร็จ: ' + e.message, 4000);
@@ -811,7 +833,7 @@ const normPromo = x => {
   const r = x.rule || {}, sh = x.show || {};
   return { ...x, on: x.on !== false, name: x.name || '', text: x.text || '', img: x.img || '', sort: Number(x.sort) || 0,
     rule: { cols: r.cols || [], items: r.items || [], mode: PROMO_MODES[r.mode] ? r.mode : 'info', n: Math.max(1, Number(r.n) || 1), repeat: !!r.repeat, gift: (r.gift && r.gift.name) ? { name: String(r.gift.name), qty: Math.max(1, Number(r.gift.qty) || 1) } : null },
-    show: { cart: !!sh.cart, thanks: !!sh.thanks, earned: !!sh.earned, banner: !!sh.banner, fit: sh.fit || '', icon: sh.icon || '' } };
+    show: { cart: !!sh.cart, thanks: !!sh.thanks, earned: !!sh.earned, banner: !!sh.banner, open: !!sh.open, plain: !!sh.plain, freq: sh.freq === 'daily' ? 'daily' : 'always', h: clampN(sh.h, 20, 95, 0), fit: sh.fit || '', icon: sh.icon || '' } };
 };
 // Code.gs เก่า (ยังไม่มีแท็บ Promotions): ใช้โปรเดิม 2 อันตามค่าที่เคยตั้ง (ปิด/เปิด + ยอดต่อกระเป๋า)
 const legacyOff = k => String(settings['off' + k] || '') === '1';
@@ -1052,13 +1074,17 @@ const todayOrders = () => queueDaily() ? orders.filter(o => dayOf(o.time) === da
 const nextQueue = () => Math.max(0, ...todayOrders().map(x => Number(x.queue) || 0)) + 1;
 $('btnPay').onclick = async () => {
   if (busy || !basketItems().length) return;
-  busy = true; $('btnPay').disabled = true;
-  await load(true);                                   // ดึงออเดอร์ล่าสุดเพื่อรู้เลขคิวถัดไป (ยังไม่บันทึกอะไรลงชีต)
+  if (!bootFresh && !demoMode()) { toast('กำลังอัปเดตข้อมูลล่าสุดจากชีต รอสักครู่แล้วกดใหม่'); return; }
+  // เปิดหน้าชำระเงินทันทีด้วยออเดอร์ที่ดึงไว้ล่าสุด (อัปเดตทุก 15 วิ) แล้วดึงข้อมูลสดเบื้องหลัง ถ้าเลขคิวชนกับเครื่องอื่นค่อยเลื่อนเลขก่อนปริ้นใบจัดของ
   if (!cur.queue || todayOrders().some(x => x.queue === cur.queue)) cur.queue = nextQueue();
-  const o = orderObj(); cur.sig = sigOf(o.items); cur.saveErr = '';
-  busy = false;
-  openPayModal(o);
-  setTimeout(() => autoPack(o), 350);                 // รอป๊อปอัพวาดเสร็จก่อนค่อยส่งข้อมูลไปเครื่องปริ้น
+  const o0 = orderObj(); cur.sig = sigOf(o0.items); cur.saveErr = '';
+  openPayModal(o0);
+  const fresh = demoMode() ? Promise.resolve() : Promise.race([load(true, true).catch(() => {}), new Promise(r => setTimeout(r, 2500))]);
+  fresh.then(() => {
+    if ($('payModal').classList.contains('hidden')) return;
+    if (!cur.row && !cur.packSig && todayOrders().some(x => x.queue === cur.queue)) { cur.queue = nextQueue(); openPayModal(orderObj()); }
+    autoPack(orderObj());                             // ป๊อปอัพวาดเสร็จและคิวยืนยันแล้วค่อยส่งข้อมูลไปเครื่องปริ้น
+  });
 };
 function autoPack(o) {
   if (cur.packSig === cur.sig) return;           // ใบจัดของของรายการนี้ปริ้นไปแล้ว
@@ -1090,7 +1116,7 @@ function openPayModal(o) {
     ${o.gifts.length ? `<div class="gifts">🎁 <b>ของแถม</b> ${o.gifts.map(g => `${esc(g.name)} x${g.qty}`).join(' · ')}</div>` : ''}
     <div class="s-total"><span>ยอดรวม</span><span>${baht(o.total)}</span></div>
     <div class="staff"><button class="btn ok wide" id="btnDone">เสร็จสิ้น · ออเดอร์ใหม่</button>
-      <div class="note" style="margin-top:8px;text-align:center">กำลังส่งข้อมูลให้หลังบ้าน</div></div>`;
+      <div class="note" style="margin-top:8px;text-align:center">ออเดอร์จะบันทึกลงชีตตอนกดปุ่มนี้ · ติ๊กรับยอด / ปริ้นใบเสร็จ ทำที่ หลังบ้าน > ออเดอร์</div></div>`;
   $('btnDone').onclick = finishOrder;
 }
 $('btnPayClose').onclick = () => $('payModal').classList.add('hidden');
@@ -1132,21 +1158,57 @@ $('thanksModal').onclick = closeThanks;
 // ---------- โปรโมชัน: การ์ดซ้อนกัน ปัดขวา (หรือซ้าย) เพื่อดูอันถัดไป กด × ปิดได้ทันที ----------
 // โปรที่ติ๊ก "Pop-up หลังซื้อเสร็จ" ขึ้นทุกออเดอร์ · "เฉพาะคนที่ได้สิทธิ์" ขึ้นเมื่อออเดอร์นั้นได้ของแถมจากโปรนี้
 let promoEarned = new Set();
-const promoSlides = () => promosOf().filter(pr => pr.on && (pr.show.thanks || (pr.show.earned && promoEarned.has(pr.id))))
-  .map(pr => ({ badge: pr.rule.gift && pr.rule.mode !== 'info' ? 'ของแถม' : 'โปรโมชัน', t: pr.name, d: pr.text, img: pr.img, fit: pr.show.fit, emoji: promoIcon(pr) }));
-let promoIdx = 0, promoList = [];
-function openPromo() {
-  promoList = promoSlides(); promoIdx = 0; if (!promoList.length) return;
+const slideOf = pr => ({ badge: pr.rule.gift && pr.rule.mode !== 'info' ? 'ของแถม' : 'โปรโมชัน', t: pr.name, d: pr.text, img: pr.img, fit: pr.show.fit, emoji: promoIcon(pr), plain: pr.show.plain, h: pr.show.h });
+const promoSlides = () => promosOf().filter(pr => pr.on && (pr.show.thanks || (pr.show.earned && promoEarned.has(pr.id)))).map(slideOf);
+let promoIdx = 0, promoList = [], promoPreview = false;
+function openPromo(list, opts = {}) {
+  promoList = list || promoSlides(); promoIdx = 0; promoPreview = !!opts.preview; if (!promoList.length) return;
+  $('promoModal').classList.toggle('top', promoPreview);
   buildPromo(); $('promoModal').classList.remove('hidden'); armPromoIdle();
 }
-function closePromo() { clearTimeout(armPromoIdle.t); $('promoModal').classList.add('hidden'); }
-function armPromoIdle() { clearTimeout(armPromoIdle.t); armPromoIdle.t = setTimeout(closePromo, 25000); }   // ไม่มีใครแตะ 25 วิ -> ปิดเอง
+function closePromo() { clearTimeout(armPromoIdle.t); $('promoModal').classList.add('hidden'); $('promoModal').classList.remove('top'); promoPreview = false; }
+function armPromoIdle() { clearTimeout(armPromoIdle.t); if (!promoPreview) armPromoIdle.t = setTimeout(closePromo, 25000); }   // ไม่มีใครแตะ 25 วิ -> ปิดเอง (ตอนดูตัวอย่างไม่ปิดเอง)
+// ตอนเปิดหน้าเว็บ (หน้าบ้าน) ขึ้น pop-up ของโปรที่ติ๊ก "ตอนเปิดหน้าเว็บ" (ทุกครั้งที่โหลดหน้า หรือวันละครั้งต่อเครื่อง ตามที่เลือก)
+let openedOnce = false;
+async function ensureImgs(list) {
+  const ks = list.map(pr => pr.img || '').filter(i => i.startsWith('sheet:')).map(i => i.slice(6)).filter(k => !imgGet(k));
+  if (!ks.length) return;
+  await Promise.race([Promise.all(ks.map(async k => { try { const r = await apiRaw('img', { k }); if (r.data) imgPut(k, r.data); } catch (e) {} })), new Promise(r => setTimeout(r, 4500))]);
+}
+async function maybeOpenPromos() {
+  if (openedOnce || page !== 'front') return; openedOnce = true;
+  const today = dayOf(nowStamp());
+  const list = promosOf().filter(pr => pr.on && pr.show.open && (pr.show.freq !== 'daily' || store.get('pseen_' + pr.id) !== today));
+  if (!list.length) return;
+  await ensureImgs(list);
+  for (let i = 0; i < 40 && Loading.shown; i++) await new Promise(r => setTimeout(r, 150));   // รอหน้าจอโหลดสีเทาปิดก่อน
+  if (page !== 'front' || !$('thanksModal').classList.contains('hidden')) return;
+  list.forEach(pr => store.set('pseen_' + pr.id, today));
+  openPromo(list.map(slideOf));
+}
+// ปรับขนาดกรอบ pop-up ตามสัดส่วนรูป (โปรแบบ "แสดงเฉพาะรูป"): ความสูงตั้งเองได้ (% ของจอ) หรืออัตโนมัติ
+function sizePromoStack() {
+  const wrap = document.querySelector('.promo-wrap'), st = $('pstack'), p = promoList[promoIdx];
+  wrap.style.width = ''; st.style.aspectRatio = '';
+  if (!p || !p.plain) return;
+  const src = p.img ? imgSrc({ img: p.img }) : ''; if (!src) return;
+  const im = new Image();
+  im.onload = () => {
+    if (promoList[promoIdx] !== p) return;
+    const ar = im.naturalWidth / Math.max(1, im.naturalHeight), H = p.h > 0 ? innerHeight * p.h / 100 : Math.min(innerHeight * 0.82, 900), maxW = Math.min(innerWidth * 0.94, 1200);
+    wrap.style.width = Math.round(Math.min(H * ar, maxW)) + 'px'; st.style.aspectRatio = String(ar);
+  };
+  im.src = src;
+}
+window.addEventListener('resize', () => { if (!$('promoModal').classList.contains('hidden')) sizePromoStack(); });
 function buildPromo() {
   const st = $('pstack'); st.innerHTML = '';
   promoList.forEach((p, i) => {
     const c = document.createElement('div'); c.className = 'pcard'; c.dataset.i = i;
-    const src = p.img ? imgSrc({ img: p.img }) : '', visual = src ? `<img class="${p.fit || ''}" src="${esc(src)}" alt="">` : `<div class="big">${esc(p.emoji || '🎁')}</div>`;
-    c.innerHTML = `<div class="pimg"><span class="pbadge">${esc(p.badge)}</span>${visual}</div><div class="ptext"><h3>${esc(p.t)}</h3><p>${esc(p.d)}</p></div>`;
+    const src = p.img ? imgSrc({ img: p.img }) : '', plain = p.plain && p.img;
+    const visual = src ? `<img class="${plain ? (p.fit || 'contain') : (p.fit || '')}" src="${esc(src)}" alt="">` : plain ? '<div class="pwait">กำลังโหลดรูป...</div>' : `<div class="big">${esc(p.emoji || '🎁')}</div>`;
+    if (plain) { c.classList.add('plain'); c.innerHTML = `<div class="pimg">${visual}</div>`; }
+    else c.innerHTML = `<div class="pimg"><span class="pbadge">${esc(p.badge)}</span>${visual}</div><div class="ptext"><h3>${esc(p.t)}</h3><p>${esc(p.d)}</p></div>`;
     st.appendChild(c); wireSwipe(c);
   });
   layoutPromo();
@@ -1161,6 +1223,8 @@ function layoutPromo() {
     c.style.pointerEvents = k === 0 ? 'auto' : 'none';
   });
   $('pdots').innerHTML = promoList.map((_, i) => `<i class="${i === promoIdx ? 'on' : ''}"></i>`).join('');
+  const ph = document.querySelector('.promo-wrap .phint'); if (ph) ph.style.display = promoList.length > 1 ? '' : 'none';
+  sizePromoStack();
 }
 function nextPromo(dir) {
   const top = document.querySelector(`#pstack .pcard[data-i="${promoIdx}"]`); armPromoIdle();
@@ -1832,15 +1896,34 @@ async function fileToThumb(file, side = 420, maxChars = 44000) {
   throw new Error('ย่อรูปให้เล็กพอไม่ได้');
 }
 
+// รูปโปรโมชัน/โปสเตอร์: เก็บความละเอียดสูง (ด้านยาวสุด 1600 px) แล้วบีบให้ไม่เกิน ~450,000 ตัวอักษร (ราว 330 KB) เก็บในชีตแบบแบ่งหลายแถว
+async function fileToBig(file, side = 1600, maxChars = 450000) {
+  let bmp;
+  try { bmp = await createImageBitmap(file); }
+  catch (e) { bmp = await new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error('เปิดไฟล์รูปไม่ได้ (ลอง JPG/PNG)')); im.src = URL.createObjectURL(file); }); }
+  const W = bmp.width || bmp.naturalWidth, H = bmp.height || bmp.naturalHeight;
+  let q = 0.9, usePng = file.type === 'image/png';   // PNG ลองเก็บเป็น PNG ก่อน ถ้าใหญ่เกินสลับเป็น JPEG
+  for (let i = 0; i < 14; i++) {
+    const sc = Math.min(1, side / Math.max(W, H)), cv = document.createElement('canvas');
+    cv.width = Math.max(1, Math.round(W * sc)); cv.height = Math.max(1, Math.round(H * sc));
+    const g = cv.getContext('2d'); if (!usePng) { g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height); } g.drawImage(bmp, 0, 0, cv.width, cv.height);
+    const url = usePng ? cv.toDataURL('image/png') : cv.toDataURL('image/jpeg', q);
+    if (url.length <= maxChars) return { data: url, w: cv.width, h: cv.height };
+    if (usePng) usePng = false; else if (q > 0.62) q -= 0.07; else side = Math.round(side * 0.88);
+  }
+  throw new Error('ย่อรูปให้เล็กพอไม่ได้');
+}
+
 // ---------- Promotion (หลังบ้าน) ----------
-const SHOW_LABELS = { cart: 'ตะกร้า', thanks: 'Pop-up หลังซื้อเสร็จ', earned: 'Pop-up หลังซื้อเสร็จ (เฉพาะคนที่ได้สิทธิ์)', banner: 'หน้าสินค้า (แบนเนอร์ด้านบน)' };
+const SHOW_LABELS = { open: 'Pop-up ตอนเปิดหน้าเว็บ (หน้าบ้าน)', cart: 'ตะกร้า', thanks: 'Pop-up หลังซื้อเสร็จ', earned: 'Pop-up หลังซื้อเสร็จ (เฉพาะคนที่ได้สิทธิ์)', banner: 'หน้าสินค้า (แบนเนอร์ด้านบน)' };
 function promoSummaryLines(pr) {
   const r = pr.rule, cn = r.cols.map(id => colName(id)).filter(Boolean), nIt = r.items.length;
   const scope = (!r.cols.length && !r.items.length) ? 'ทุกสินค้าในอีเวนต์' : [cn.length ? 'Collection: ' + cn.join(', ') : '', nIt ? `สินค้าเฉพาะ ${nIt} ชิ้น` : ''].filter(Boolean).join(' + ');
   const cond = { set: 'ซื้อครบทุกชิ้นที่เลือก', qty: `ซื้อครบ ${r.n} ชิ้น`, amount: `ซื้อครบ ${baht(r.n)}`, any: 'ซื้ออย่างน้อย 1 ชิ้น', info: 'ไม่มีเงื่อนไข' }[r.mode];
   const rew = r.gift && r.mode !== 'info' ? `${r.gift.name} x${r.gift.qty}${r.repeat ? ' (ได้ซ้ำตามจำนวนที่ครบ)' : ''}` : 'ไม่มีของแถม (แสดงข้อความ)';
   const sh = Object.keys(SHOW_LABELS).filter(k => pr.show[k]).map(k => SHOW_LABELS[k]);
-  return [['ใช้กับ', scope], ['เงื่อนไข', cond], ['ได้', rew], ['แสดงที่', sh.length ? sh.join(' · ') : 'ไม่แสดง (นับของแถมอย่างเดียว)']];
+  const extra = [pr.show.open ? (pr.show.freq === 'daily' ? 'เปิดเว็บ: วันละครั้ง/เครื่อง' : 'เปิดเว็บ: ทุกครั้งที่โหลดหน้า') : '', pr.show.plain ? 'pop-up แสดงเฉพาะรูป' : '', pr.show.h ? `สูง ${pr.show.h}% ของจอ` : ''].filter(Boolean);
+  return [['ใช้กับ', scope], ['เงื่อนไข', cond], ['ได้', rew], ['แสดงที่', (sh.length ? sh.join(' · ') : 'ไม่แสดง (นับของแถมอย่างเดียว)') + (extra.length ? ' (' + extra.join(' · ') + ')' : '')]];
 }
 function renderPromoTab(body) {
   const list = promosOf();
@@ -1876,11 +1959,11 @@ function renderPromoTab(body) {
   $('pmImp').onclick = openPromoPick;
 }
 function openPromoModal(src) {
-  const pr = src ? JSON.parse(JSON.stringify(src)) : normPromo({ id: '', event: curEvent, name: '', on: true, rule: { mode: 'set', n: 1, repeat: true, gift: { name: '', qty: 1 } }, text: '', img: '', show: { cart: true }, sort: promosOf().length + 1 });
+  const pr = src ? JSON.parse(JSON.stringify(src)) : normPromo({ id: '', event: curEvent, name: '', on: true, rule: { mode: 'set', n: 1, repeat: true, gift: { name: '', qty: 1 } }, text: '', img: '', show: { cart: true, fit: 'contain' }, sort: promosOf().length + 1 });
   const r = pr.rule, cols = colsOf(), known = new Set(cols.map(c => c.id));
   const sortedP = products.slice().sort((a, b) => a.sort - b.sort);
   const groups = cols.map(c => ({ id: c.id, name: c.name, list: sortedP.filter(p => p.cat === c.id) })).concat(sortedP.some(p => !known.has(p.cat)) ? [{ id: '_', name: 'อื่นๆ', list: sortedP.filter(p => !known.has(p.cat)) }] : []);
-  let imgData = '', imgGone = false;
+  let imgBig = null, imgFile = null, imgGone = false;
   const m = modal(`<h3 style="margin-top:0">${src ? 'แก้ไข' : 'เพิ่ม'} Promotion</h3>
     <label class="field">ชื่อโปรโมชัน</label><input class="inp w" id="pmName" value="${esc(pr.name)}" placeholder="เช่น ซื้อครบ 3 ชิ้น แถมโปสการ์ด">
     <div class="chkrow"><input type="checkbox" id="pmOn" ${pr.on ? 'checked' : ''}><label for="pmOn">เปิดใช้งานโปรนี้ (Event นี้)</label></div>
@@ -1898,10 +1981,17 @@ function openPromoModal(src) {
     <label class="field">ข้อความโปรโมชัน (แสดงใน pop-up/แบนเนอร์)</label><textarea class="inp w" id="pmText" rows="3" placeholder="เช่น ซื้อครบ 3 ชิ้น รับโปสการ์ดพิเศษฟรี!">${esc(pr.text)}</textarea>
     <div class="row"><div style="width:90px"><label class="field">ไอคอน</label><input class="inp w" id="pmIcon" value="${esc(pr.show.icon)}" placeholder="🎁"></div>
       <div><label class="field">การจัดรูป</label><select class="inp" id="pmFit"><option value="" ${pr.show.fit ? '' : 'selected'}>เต็มกรอบ (ครอปได้)</option><option value="contain" ${pr.show.fit === 'contain' ? 'selected' : ''}>พอดีรูป (ไม่ครอป)</option></select></div></div>
-    <label class="field">รูปโปรโมชัน</label>
-    <div class="imgpick"><div class="pv" id="pmPv">${pr.img ? thumb({ img: pr.img, name: pr.name || 'P' }) : 'ยังไม่มีรูป'}</div><div><input type="file" id="pmFile" accept="image/*"><div><button class="linkbtn" id="pmRmImg" type="button">ลบรูป</button></div></div></div>
+    <label class="field">รูปโปรโมชัน / โปสเตอร์ (เก็บละเอียดสูงสุด 1600 px)</label>
+    <div class="imgpick"><div class="pv" id="pmPv" style="width:150px;height:110px">${pr.img ? thumb({ img: pr.img, name: pr.name || 'P' }) : 'ยังไม่มีรูป'}</div><div><input type="file" id="pmFile" accept="image/*"><div><button class="linkbtn" id="pmRmImg" type="button">ลบรูป</button></div><div class="note" id="pmImgInfo" style="margin:2px 0"></div></div></div>
+    <h4 style="margin:14px 0 4px">การแสดงใน pop-up</h4>
+    <div class="chkrow"><input type="checkbox" id="pmPlain" ${pr.show.plain ? 'checked' : ''}><label for="pmPlain">แสดงเฉพาะรูป (ซ่อนป้าย/ชื่อ/ข้อความ — ใช้กับโปสเตอร์) กรอบจะพอดีสัดส่วนรูป ไม่ครอป</label></div>
+    <div class="row"><div style="min-width:180px"><label class="field">ความสูงของรูป (เฉพาะแบบแสดงเฉพาะรูป)</label><select class="inp w" id="pmHMode"><option value="0" ${pr.show.h ? '' : 'selected'}>อัตโนมัติ (ประมาณ 82% ของจอ)</option><option value="1" ${pr.show.h ? 'selected' : ''}>กำหนดเอง</option></select></div>
+      <div style="flex:1;min-width:200px"><label class="field">สูง <b id="pmHV"></b> % ของความสูงจอ</label><input type="range" id="pmH" min="25" max="95" step="1" value="${pr.show.h || 80}" style="width:100%"></div></div>
+    <div class="note" style="margin:0">จอแนวตั้ง (มือถือ) ความกว้างจอจะจำกัดขนาดภาพ จึงสูงได้ไม่เกินสัดส่วนของรูป</div>
+    <div class="row" style="margin-top:8px"><button class="btn sec" id="pmPrev" type="button">ดูตัวอย่าง pop-up</button></div>
     <h4 style="margin:14px 0 4px">เลือกที่จะให้แสดง</h4>
     ${Object.entries(SHOW_LABELS).map(([k, v]) => `<div class="chkrow"><input type="checkbox" id="pmS_${k}" ${pr.show[k] ? 'checked' : ''}><label for="pmS_${k}">${v}</label></div>`).join('')}
+    <div class="row" id="pmFreqRow"><div style="min-width:220px"><label class="field">ความถี่ของ pop-up ตอนเปิดหน้าเว็บ</label><select class="inp w" id="pmFreq"><option value="always" ${pr.show.freq === 'daily' ? '' : 'selected'}>ทุกครั้งที่เปิด/รีเฟรชหน้า</option><option value="daily" ${pr.show.freq === 'daily' ? 'selected' : ''}>วันละครั้ง (ต่อเครื่อง)</option></select></div></div>
     <div class="note" style="margin:2px 0">ติ๊กได้หลายที่ · ถ้าไม่ติ๊กเลย โปรยังนับของแถมให้ แต่ไม่ขึ้นหน้าจอ</div>
     <div class="row" style="margin-top:14px"><button class="btn ok" id="pmSave" style="flex:1">บันทึก</button><button class="btn sec" data-x>ยกเลิก</button></div>
     <div class="note" id="pmErr" style="color:var(--red)"></div>`, 'min(640px,100%)');
@@ -1917,10 +2007,22 @@ function openPromoModal(src) {
   $m('#pmMode').onchange = syncMode; syncMode();
   $m('#pmFile').onchange = async e => {
     const f = e.target.files[0]; if (!f) return;
-    try { imgData = await fileToThumb(f); imgGone = false; $m('#pmPv').innerHTML = `<img src="${imgData}" style="width:100%;height:100%;object-fit:cover" alt="">`; $m('#pmErr').textContent = ''; }
-    catch (err) { imgData = ''; $m('#pmErr').textContent = err.message; }
+    try {
+      imgBig = await fileToBig(f); imgFile = f; imgGone = false;
+      $m('#pmPv').innerHTML = `<img src="${imgBig.data}" style="width:100%;height:100%;object-fit:contain;background:#fff" alt="">`;
+      $m('#pmImgInfo').textContent = `${imgBig.w}×${imgBig.h} px · ${Math.round(imgBig.data.length * 0.75 / 1024)} KB`; $m('#pmErr').textContent = '';
+    } catch (err) { imgBig = null; $m('#pmErr').textContent = err.message; }
   };
-  $m('#pmRmImg').onclick = () => { imgData = ''; imgGone = true; $m('#pmFile').value = ''; $m('#pmPv').textContent = 'ยังไม่มีรูป'; };
+  $m('#pmRmImg').onclick = () => { imgBig = null; imgFile = null; imgGone = true; $m('#pmFile').value = ''; $m('#pmPv').textContent = 'ยังไม่มีรูป'; $m('#pmImgInfo').textContent = ''; };
+  const syncH = () => { const on = $m('#pmHMode').value === '1'; $m('#pmH').disabled = !on; $m('#pmHV').textContent = on ? $m('#pmH').value : 'อัตโนมัติ'; };
+  $m('#pmHMode').onchange = syncH; $m('#pmH').oninput = syncH; syncH();
+  const syncFreq = () => $m('#pmFreqRow').classList.toggle('hidden', !$m('#pmS_open').checked);
+  $m('#pmS_open').onchange = syncFreq; syncFreq();
+  const showObj = () => ({ cart: $m('#pmS_cart').checked, thanks: $m('#pmS_thanks').checked, earned: $m('#pmS_earned').checked, banner: $m('#pmS_banner').checked, open: $m('#pmS_open').checked, plain: $m('#pmPlain').checked, freq: $m('#pmFreq').value, h: $m('#pmHMode').value === '1' ? Number($m('#pmH').value) : 0, fit: $m('#pmFit').value, icon: $m('#pmIcon').value.trim() });
+  $m('#pmPrev').onclick = () => {
+    const sh = showObj(), name = $m('#pmName').value.trim() || 'ตัวอย่าง', img = imgBig ? imgBig.data : (imgGone ? '' : pr.img);
+    openPromo([{ badge: 'โปรโมชัน', t: name, d: $m('#pmText').value.trim(), img, fit: sh.fit, emoji: sh.icon || '🎁', plain: sh.plain, h: sh.h }], { preview: true });
+  };
   $m('#pmSave').onclick = async () => {
     const name = $m('#pmName').value.trim(), md = $m('#pmMode').value, gname = $m('#pmGift').value.trim();
     if (!name) { $m('#pmErr').textContent = 'ใส่ชื่อโปรโมชันก่อน'; return; }
@@ -1929,12 +2031,15 @@ function openPromoModal(src) {
     const data = { id: pr.id, event: pr.event, name, on: $m('#pmOn').checked, sort: pr.sort,
       rule: { cols: [...m.querySelectorAll('[data-col]:checked')].map(x => x.dataset.col), items: [...m.querySelectorAll('[data-pid]:checked')].map(x => x.dataset.pid), mode: md, n, repeat: $m('#pmRep').checked, gift: md === 'info' ? null : { name: gname, qty: Math.max(1, Number($m('#pmGQ').value) || 1) } },
       text: $m('#pmText').value.trim(), img: imgGone ? '' : pr.img,
-      show: { cart: $m('#pmS_cart').checked, thanks: $m('#pmS_thanks').checked, earned: $m('#pmS_earned').checked, banner: $m('#pmS_banner').checked, fit: $m('#pmFit').value, icon: $m('#pmIcon').value.trim() } };
-    if (imgData) data.imgData = imgData;
+      show: showObj() };
     const btn = $m('#pmSave'); btn.disabled = true; btn.textContent = 'กำลังบันทึก...';
     try {
+      if (imgBig) {   // อัปโหลดรูปละเอียดก่อน (Code.gs ใหม่แบ่งเก็บหลายแถว) ถ้าเป็น Code.gs เก่า ใช้รูปย่อเล็กแทน
+        try { const up = await api('saveImage', { data: JSON.stringify({ data: imgBig.data }) }); imgPut(up.key, imgBig.data); data.img = 'sheet:' + up.key; }
+        catch (e) { if (!/unknown action/i.test(e.message)) throw e; data.imgData = await fileToThumb(imgFile); }
+      }
       const rs = await api('savePromo', { data: JSON.stringify(data) });
-      if (imgData && rs.img && rs.img.startsWith('sheet:')) imgPut(rs.img.slice(6), imgData);
+      if (data.imgData && rs.img && rs.img.startsWith('sheet:')) imgPut(rs.img.slice(6), data.imgData);
       m.remove(); await load(true); renderPromoTab($('tabBody')); toast(`บันทึกโปร "${name}" แล้ว`);
     } catch (e) { btn.disabled = false; btn.textContent = 'บันทึก'; $m('#pmErr').textContent = 'ไม่สำเร็จ: ' + e.message; }
   };
@@ -1959,9 +2064,12 @@ function openPromoPick() {
         if (lost || r.items.length) needFix++;
         let imgData = ''; if ((src.img || '').startsWith('sheet:')) { const k = src.img.slice(6); imgData = imgGet(k) || ((await api('img', { k })).data || ''); }
         const data = { id: '', event: curEvent, name: src.name, on: lost ? false : src.on, sort: promosOf().length + 1, rule: { ...r, cols: mapped, items: [] }, text: src.text, img: imgData ? '' : src.img, show: { ...src.show } };
-        if (imgData) data.imgData = imgData;
+        if (imgData) {   // ก๊อปรูปเป็นไฟล์ใหม่ของโปรนี้ (ลบโปรต้นทางแล้วรูปไม่หาย)
+          try { const up = await api('saveImage', { data: JSON.stringify({ data: imgData }) }); imgPut(up.key, imgData); data.img = 'sheet:' + up.key; }
+          catch (e) { if (!/unknown action/i.test(e.message)) throw e; data.imgData = imgData; }
+        }
         const rs = await api('savePromo', { data: JSON.stringify(data) });
-        if (imgData && rs.img && rs.img.startsWith('sheet:')) imgPut(rs.img.slice(6), imgData);
+        if (data.imgData && rs.img && rs.img.startsWith('sheet:')) imgPut(rs.img.slice(6), data.imgData);
         promos.push(normPromo({ ...data, id: rs.id, img: rs.img || data.img }));   // กันดึงซ้ำเร็วๆ ก่อน load รอบถัดไป
       }
       m.remove(); await load(true); renderPromoTab($('tabBody')); toast(`ดึง ${picks.length} โปรแล้ว${needFix ? ` · ${needFix} โปรต้องเลือก Collection/สินค้าใหม่ (กดแก้ไข)` : ''}`, 4500);
@@ -2240,7 +2348,10 @@ function renderSettings(body) {
 $('verTxt').textContent = VERSION;
 setPrinterUi();
 renderProducts(); renderCart();
-await load(false);
+let cachedBoot = null;
+if (!demoMode()) { try { cachedBoot = JSON.parse(store.get('boot') || 'null'); } catch (e) {} }
+if (cachedBoot && Array.isArray(cachedBoot.products) && cachedBoot.products.length) { try { applyBoot(cachedBoot); setNet(null, 'กำลังอัปเดต...'); load(true, true); } catch (e) { cachedBoot = null; await load(false); } }
+else await load(false);
 setInterval(() => { if (!busy && $('payModal').classList.contains('hidden') && !document.activeElement?.closest?.('#tabBody')) load(true, true); }, POLL_MS);
 window.__pos = { get state() { return { products, orders, basket, cur, settings, promos }; }, PS, printer };
 </script>
