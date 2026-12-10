@@ -1090,7 +1090,7 @@ function openPayModal(o) {
     ${o.gifts.length ? `<div class="gifts">🎁 <b>ของแถม</b> ${o.gifts.map(g => `${esc(g.name)} x${g.qty}`).join(' · ')}</div>` : ''}
     <div class="s-total"><span>ยอดรวม</span><span>${baht(o.total)}</span></div>
     <div class="staff"><button class="btn ok wide" id="btnDone">เสร็จสิ้น · ออเดอร์ใหม่</button>
-      <div class="note" style="margin-top:8px;text-align:center">ออเดอร์จะบันทึกลงชีตตอนกดปุ่มนี้ · ติ๊กรับยอด / ปริ้นใบเสร็จ ทำที่ หลังบ้าน > ออเดอร์</div></div>`;
+      <div class="note" style="margin-top:8px;text-align:center">ดำเนินการจัดส่งข้อมูลให้หลังบ้าน</div></div>`;
   $('btnDone').onclick = finishOrder;
 }
 $('btnPayClose').onclick = () => $('payModal').classList.add('hidden');
