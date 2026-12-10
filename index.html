@@ -700,7 +700,7 @@ async function api(action, params = {}, opts = {}) {
   const quiet = !!opts.quiet || action === 'img' || demoMode();
   if (!quiet) Loading.start();
   try {
-    if (BOOT_ACTIONS.has(action) && !demoMode()) params = { ...params, boot: '1', ...(chosenEvent ? { event: chosenEvent } : {}) };
+    if (BOOT_ACTIONS.has(action) && !opts.noBoot && !demoMode()) params = { ...params, boot: '1', ...(chosenEvent ? { event: chosenEvent } : {}) };
     const r = await apiLogged(action, params);
     if (r && r.boot) {
       const b = r.boot; delete r.boot;
@@ -736,6 +736,9 @@ function setNet(state, text) {
 }
 let bootFresh = false;   // true เมื่อได้ข้อมูลสดจากชีตแล้ว (ก่อนหน้านั้นแสดงจากแคชในเครื่อง)
 function applyBoot(j) {
+    const sig = dayOf(nowStamp()) + JSON.stringify(j);   // ข้อมูลเหมือนรอบก่อนทุกอย่าง (รวมวันที่) ไม่ต้องวาดหน้าใหม่ — กันหน้ากระตุก/หลังบ้านหน่วงตอนโหลดซ้ำทุก 15 วิ
+    if (applyBoot.sig === sig) { setNet(demoMode() ? null : true, demoMode() ? 'โหมดทดลอง (ยังไม่ต่อชีต)' : 'ออนไลน์'); return; }
+    applyBoot.sig = sig;
     events = (j.events && j.events.length) ? j.events : [LEGACY_EVENT];
     collections = j.collections || LEGACY_COLS.slice();
     curEvent = j.event || events[0].id; hasEvents = !!j.events;
@@ -751,7 +754,9 @@ function applyBoot(j) {
     renderEventUi();
     onDataChanged();
 }
+let inflight = 0;   // จำนวนงานบันทึกแบบ "ขึ้นผลก่อนแล้วค่อยบันทึกเบื้องหลัง" ที่ยังไม่เสร็จ (ระหว่างนั้นไม่โหลดทับ)
 async function load(silent, quiet) {
+  if (inflight > 0) return;
   if (printingN > 0) { reloadAfterPrint = true; return; }   // ระหว่างปริ้นไม่โหลด/วาดหน้าใหม่ (กันหน้าค้างจนข้อมูลส่งไม่ทัน ตัวหนังสือซ้อน)
   if (Date.now() - bootAtW < 2500 && (!chosenEvent || chosenEvent === curEvent)) return;   // เพิ่งได้ข้อมูลสดมากับงานบันทึก ไม่ต้องโหลดซ้ำ
   try {
@@ -962,8 +967,10 @@ async function toggleSoldOut(id) {
   p.soldOut = !p.soldOut;
   if (p.soldOut && basket.has(id)) basket.delete(id);
   syncAll(); document.querySelectorAll('.menu').forEach(x => x.classList.add('hidden'));
-  try { await api('saveProduct', { data: JSON.stringify(productPayload(p)) }); toast(p.soldOut ? `ตั้ง "${p.name}" เป็น Sold out แล้ว` : `เปิดขาย "${p.name}" แล้ว`); }
+  inflight++;
+  try { await api('saveProduct', { data: JSON.stringify(productPayload(p)) }, { quiet: true, noBoot: true }); toast(p.soldOut ? `ตั้ง "${p.name}" เป็น Sold out แล้ว` : `เปิดขาย "${p.name}" แล้ว`); }
   catch (e) { p.soldOut = !p.soldOut; syncAll(); toast('บันทึกไม่สำเร็จ: ' + e.message, 4000); }
+  finally { inflight--; }
 }
 const productPayload = p => ({ id: p.id, event: p.event || curEvent, name: p.name, price: p.price, cat: p.cat, stock: p.stock, soldOut: p.soldOut, hidden: p.hidden, img: p.img, sort: p.sort });
 
@@ -1684,16 +1691,25 @@ function renderOrdersTab(body) {
   });
 }
 const printable = (o, extra = {}) => ({ queue: o.queue, time: o.time, name: o.name, total: o.total, gifts: o.gifts || [], lines: o.items.map(i => ({ name: i.name, qty: i.qty, total: i.qty * i.price })), paid: o.paid, checker: o.checker, ...extra });
+// ติ๊ก/ยกเลิกออเดอร์: ขึ้นผลบนหน้าจอทันที แล้วบันทึกลงชีตเบื้องหลังโดยไม่ล็อกหน้าจอ ถ้าบันทึกไม่สำเร็จจะย้อนกลับและแจ้งเตือน
+async function markFast(o, field, value, by, apply, undo) {
+  apply(); renderTab(); inflight++;
+  try { await api('markOrder', { row: o.row, field, value, ...(by ? { by } : {}) }, { quiet: true, noBoot: true }); }
+  catch (e) { undo(); renderTab(); toast('บันทึกไม่สำเร็จ ย้อนกลับแล้ว: ' + e.message, 4500); }
+  finally { inflight--; if (!inflight) load(true, true); }
+}
 async function orderAction(o, a) {
   try {
     if (a === 'paid') {
       const by = o.paid ? '' : (checkers()[0] || '');
       let who = by;
       if (!o.paid && checkers().length > 1) { who = await pickChecker(); if (who === null) return; }
-      await api('markOrder', { row: o.row, field: 'paid', value: o.paid ? '0' : '1', by: who }); await load(true);
+      const nv = !o.paid, prev = { paid: o.paid, checker: o.checker };
+      await markFast(o, 'paid', nv ? '1' : '0', who, () => { o.paid = nv; o.checker = nv ? who : ''; }, () => Object.assign(o, prev));
     } else if (a === 'cx') {
-      await api('markOrder', { row: o.row, field: 'cancel', value: o.cancelled ? '0' : '1' }); await load(true);
-      toast(o.cancelled ? 'กู้คืนออเดอร์แล้ว' : 'ยกเลิกออเดอร์แล้ว สต็อกคืนให้อัตโนมัติ');
+      const nv = !o.cancelled, prev = o.cancelled, adj = d => (o.items || []).forEach(it => { const pr = pById(it.id); if (pr && pr.sold != null) pr.sold = Math.max(0, pr.sold + d * it.qty); });
+      toast(nv ? 'ยกเลิกออเดอร์แล้ว สต็อกคืนให้อัตโนมัติ' : 'กู้คืนออเดอร์แล้ว');
+      await markFast(o, 'cancel', nv ? '1' : '0', '', () => { o.cancelled = nv; adj(nv ? -1 : 1); syncAll(); }, () => { o.cancelled = prev; adj(nv ? 1 : -1); syncAll(); });
     } else if (a === 'rcpt') {
       await doPrint(async () => { await printReceipt(printable(o)); await api('markOrder', { row: o.row, field: 'receipt', value: '1' }); await load(true); }, 'ปริ้นใบเสร็จแล้ว');
     } else if (a === 'pack') await doPrint(() => printPack(printable(o)), 'ปริ้นใบจัดของแล้ว');
