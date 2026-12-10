@@ -690,7 +690,8 @@ function spinHtml(c) {
   return `<div class="sp sp-${kind}${off}" ${st}>${'<span></span>'.repeat(n)}</div>`;
 }
 const spinSrc = c => c.img ? imgSrc({ img: c.img }) : '';
-function redrawLoadUi() { $('loadSpin').innerHTML = spinHtml({ ...SPIN, imgSrc: spinSrc(SPIN) }); $('loadText').textContent = SPIN.text; }
+const SPIN_PLAIN = spinCfg({});   // หลังบ้านใช้วงแหวนโหลดธรรมดา (Spinner ที่ตั้งเองเห็นเฉพาะหน้าบ้าน)
+function redrawLoadUi() { const c = page === 'back' ? SPIN_PLAIN : SPIN; $('loadSpin').innerHTML = spinHtml({ ...c, imgSrc: spinSrc(c) }); $('loadText').textContent = c.text; }
 function applySpin() { SPIN = spinCfg(settings); store.set('spin', JSON.stringify({ spinType: SPIN.type, spinSpin: SPIN.spin ? '1' : '0', spinText: SPIN.text, spinSize: SPIN.size, spinColor: SPIN.color, spinImg: SPIN.img })); if (Loading.shown) redrawLoadUi(); }   // จำค่าล่าสุดในเครื่อง ตอนเปิดหน้าครั้งต่อไป Spinner แรกจะเป็นแบบที่ตั้งไว้ทันที (ไม่ต้องรอโหลดจากชีต)
 // งานบันทึก (หลังบ้าน) ให้เซิร์ฟเวอร์ส่งข้อมูลล่าสุดกลับมาพร้อมกันเลย (boot=1) ไม่ต้องยิงโหลดซ้ำอีกรอบ — Code.gs เก่าไม่รู้จักก็แค่ไม่ส่งมา แล้วโหลดแยกเหมือนเดิม
 const BOOT_ACTIONS = new Set(['saveProduct', 'deleteProduct', 'saveEvent', 'saveCollection', 'deleteCollection', 'savePromo', 'deletePromo', 'markOrder']);
@@ -1528,6 +1529,7 @@ function go(p) {
   $('pageFront').classList.toggle('hidden', p !== 'front'); $('pageBack').classList.toggle('hidden', p !== 'back');
   document.querySelectorAll('.drawer .nav').forEach(b => b.classList.toggle('on', b.dataset.go === p));
   renderEventUi();
+  if (Loading.shown && Loading.n > 0) redrawLoadUi();   // สลับหน้าระหว่างโหลดอยู่ ให้ Spinner เปลี่ยนตามหน้า
   $('chipPrinter').classList.toggle('hidden', p !== 'back');   // ป้ายเครื่องปริ้นโชว์เฉพาะหลังบ้าน
   if (p === 'back') renderTab();
 }
@@ -2311,7 +2313,7 @@ function renderSettings(body) {
     <div class="row"><input type="file" id="qrFile" accept="image/*"><button class="btn sec" id="qrReset">ใช้ QR ที่ฝังไว้</button></div>
     <div class="note">เลือกรูป QR พร้อมเพย์ของร้านที่เห็นชัดๆ ระบบอ่านรหัสแล้วใส่ยอดล็อกให้ทุกบิล (บันทึกลงชีต ใช้ร่วมกันทุกเครื่อง)</div></div>
   <div class="bcard"><h4>หน้าจอโหลด (Spinner)</h4>
-    <div class="note" style="margin:0 0 8px">ตอนโหลด/บันทึก หน้าจอจะเป็นสีเทา แตะอะไรไม่ได้ จนกว่าจะเสร็จ ตั้งหน้าตา Spinner ได้ที่นี่ (ใช้ร่วมกันทุกเครื่อง)</div>
+    <div class="note" style="margin:0 0 8px">ตอนโหลด/บันทึก หน้าจอจะเป็นสีเทา แตะอะไรไม่ได้ จนกว่าจะเสร็จ ตั้งหน้าตา Spinner ได้ที่นี่ (ใช้ร่วมกันทุกเครื่อง) · เห็นเฉพาะหน้าบ้าน ส่วนหลังบ้านใช้วงแหวนโหลดธรรมดา · ปุ่มทดสอบแสดงแบบหน้าบ้าน</div>
     <div class="spprev" id="spPrev"></div>
     <div class="row" style="margin-top:8px"><div style="flex:1;min-width:150px"><label class="field">รูปแบบ</label><select class="inp w" id="spType">
       <option value="ring">วงแหวน</option><option value="orbit">วงโคจร</option><option value="dots">จุดกระโดด</option><option value="bars">แท่งคลื่น</option><option value="pulse">วงกลมเต้น</option><option value="logo">โลโก้จุย</option><option value="img">รูป / GIF ของเรา</option></select></div>
