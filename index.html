@@ -675,7 +675,7 @@ function spinHtml(c) {
 }
 const spinSrc = c => c.img ? imgSrc({ img: c.img }) : '';
 function redrawLoadUi() { $('loadSpin').innerHTML = spinHtml({ ...SPIN, imgSrc: spinSrc(SPIN) }); $('loadText').textContent = SPIN.text; }
-function applySpin() { SPIN = spinCfg(settings); store.set('spin', JSON.stringify(SPIN)); if (Loading.shown) redrawLoadUi(); }
+function applySpin() { SPIN = spinCfg(settings); store.set('spin', JSON.stringify({ spinType: SPIN.type, spinSpin: SPIN.spin ? '1' : '0', spinText: SPIN.text, spinSize: SPIN.size, spinColor: SPIN.color, spinImg: SPIN.img })); if (Loading.shown) redrawLoadUi(); }   // จำค่าล่าสุดในเครื่อง ตอนเปิดหน้าครั้งต่อไป Spinner แรกจะเป็นแบบที่ตั้งไว้ทันที (ไม่ต้องรอโหลดจากชีต)
 async function api(action, params = {}, opts = {}) {
   const quiet = !!opts.quiet || action === 'img' || demoMode();
   if (!quiet) Loading.start();
@@ -1090,7 +1090,7 @@ function openPayModal(o) {
     ${o.gifts.length ? `<div class="gifts">🎁 <b>ของแถม</b> ${o.gifts.map(g => `${esc(g.name)} x${g.qty}`).join(' · ')}</div>` : ''}
     <div class="s-total"><span>ยอดรวม</span><span>${baht(o.total)}</span></div>
     <div class="staff"><button class="btn ok wide" id="btnDone">เสร็จสิ้น · ออเดอร์ใหม่</button>
-      <div class="note" style="margin-top:8px;text-align:center">ดำเนินการจัดส่งข้อมูลให้หลังบ้าน</div></div>`;
+      <div class="note" style="margin-top:8px;text-align:center">กำลังส่งข้อมูลให้หลังบ้าน</div></div>`;
   $('btnDone').onclick = finishOrder;
 }
 $('btnPayClose').onclick = () => $('payModal').classList.add('hidden');
