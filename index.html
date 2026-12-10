@@ -179,6 +179,21 @@
   .pr.off span { color: #a0584f; font-weight: 500; }
   .pr.ok { background: #e7f7ec; border: 1px solid #9bd7b0; }
   .pr.ok span { color: #1d7a43; font-weight: 500; }
+  .pbanners { display: flex; gap: 10px; overflow-x: auto; padding: 2px 2px 10px; }
+  .pb { flex: 0 0 auto; min-width: 240px; max-width: 340px; display: grid; grid-template-columns: 64px 1fr; gap: 10px; align-items: center; background: #fff8e1; border: 1px dashed #f1c96a; border-radius: 16px; padding: 8px 10px; }
+  .pb img, .pb .ph { width: 64px; height: 64px; border-radius: 12px; object-fit: cover; background: var(--blue-l); display: grid; place-items: center; font-weight: 700; color: var(--blue); }
+  .pb img.contain { object-fit: contain; background: #fff; }
+  .pb b { display: block; font-size: 14px; } .pb span { font-size: 12.5px; color: #7a6a3a; }
+  .pmc { display: grid; grid-template-columns: 72px 1fr; gap: 12px; align-items: start; background: #fff; border: 1px solid #eadfb8; border-radius: 16px; padding: 12px; margin: 8px 0; }
+  .pmc.off { background: #f3f1ea; opacity: .8; }
+  .pmc > img, .pmc > .ph { width: 72px; height: 72px; border-radius: 14px; object-fit: cover; background: var(--blue-l); display: grid; place-items: center; font-weight: 700; color: var(--blue); }
+  .pmc > img.contain { object-fit: contain; background: #fff; }
+  .pmc h4 { margin: 0 0 4px; font-size: 15px; } .pmc .ln { font-size: 13px; color: #5b6475; margin: 1px 0; } .pmc .ln b { color: #2c3447; font-weight: 600; }
+  .pmc .acts { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
+  .pkcol { border: 1px solid #eadfb8; border-radius: 12px; padding: 6px 10px; margin: 6px 0; }
+  .pkit { display: flex; gap: 8px; align-items: center; font-size: 13px; margin: 3px 0 3px 22px; }
+  .chkrow { display: flex; gap: 8px; align-items: center; margin: 6px 0; font-size: 14px; }
+  @media (max-width: 640px) { .pmc { grid-template-columns: 56px 1fr; } .pmc > img, .pmc > .ph { width: 56px; height: 56px; } }
 
   /* ---------- Drawer ---------- */
   .scrim { position: fixed; inset: 0; background: rgba(10,15,26,.45); z-index: 80; }
@@ -312,6 +327,7 @@
       <div class="pos">
         <div class="left">
           <div class="search"><span>🔍</span><input id="q" placeholder="ค้นหาสินค้า" autocomplete="off"></div>
+          <div class="pbanners hidden" id="promoBanner"></div>
           <div class="products" id="products"></div>
         </div>
         <div class="right">
@@ -334,6 +350,7 @@
           <button class="tab on" data-tab="orders">ออเดอร์</button>
           <button class="tab" data-tab="event">ตั้งค่า Event</button>
           <button class="tab" data-tab="products">สินค้า</button>
+          <button class="tab" data-tab="promo">Promotion</button>
           <button class="tab" data-tab="report">สรุปยอด</button>
           <button class="tab" data-tab="settings">ตั้งค่า</button>
           <button class="tab" data-tab="print">Print</button>
@@ -456,11 +473,12 @@ try {
     history.replaceState(null, '', location.pathname + location.search);
   }
 } catch (e) {}
-const cfg = { url: store.get('url') || API_URL_DEFAULT, key: store.get('key') || API_KEY_DEFAULT };
+const cfg = { url: /[#&]demo\b/.test(location.hash) ? '' : (store.get('url') || API_URL_DEFAULT), key: store.get('key') || API_KEY_DEFAULT };   // เติม #demo ท้ายลิงก์ = โหมดทดลอง (ไม่ยิงชีตจริง)
 const demoMode = () => !cfg.url;
 
 let products = [], orders = [], settings = { ...DEFAULT_SETTINGS };
 let events = [LEGACY_EVENT], collections = LEGACY_COLS.slice();
+let promos = [], hasPromos = false;   // Promotion ของทุกอีเวนต์ (hasPromos = Code.gs รองรับแท็บ Promotions แล้ว)
 let chosenEvent = store.get('event'), curEvent = chosenEvent || 'e1';      // chosenEvent = ที่เลือกไว้ในเครื่องนี้ (ว่าง = ตามอีเวนต์หลัก)
 const colsOf = (ev = curEvent) => collections.filter(c => c.event === ev).sort((a, b) => a.sort - b.sort);
 const colName = id => (collections.find(c => c.id === id) || {}).name || id;
@@ -510,6 +528,7 @@ document.addEventListener('error', e => {          // รูปโหลดไ�
 const demo = { products: null, orders: [], settings: { ...DEFAULT_SETTINGS }, events: [{ ...LEGACY_EVENT }], collections: JSON.parse(JSON.stringify(LEGACY_COLS)) };
 function demoApi(action, p) {
   if (!demo.products) demo.products = JSON.parse(JSON.stringify(DEMO_PRODUCTS));
+  if (!demo.promos) demo.promos = legacyPromos();
   const stamp = () => { const d = new Date(), z = n => String(n).padStart(2, '0'); return `${z(d.getDate())}/${z(d.getMonth() + 1)}/${String(d.getFullYear()).slice(2)} ${z(d.getHours())}:${z(d.getMinutes())}`; };
   const uid = x => x + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36);
   switch (action) {
@@ -517,7 +536,7 @@ function demoApi(action, p) {
       const ev = demo.events.some(e => e.id === p.event) ? p.event : (demo.events.some(e => e.id === demo.settings.activeEvent) ? demo.settings.activeEvent : demo.events[0].id);
       const os = demo.orders.filter(o => o.event === ev), sold = {};
       os.forEach(o => { if (!o.cancelled) o.items.forEach(i => { sold[i.id] = (sold[i.id] || 0) + i.qty; }); });
-      return { events: JSON.parse(JSON.stringify(demo.events)), collections: JSON.parse(JSON.stringify(demo.collections)), event: ev,
+      return { events: JSON.parse(JSON.stringify(demo.events)), collections: JSON.parse(JSON.stringify(demo.collections)), promos: JSON.parse(JSON.stringify(demo.promos)), event: ev,
         products: demo.products.filter(x => x.event === ev).map(x => ({ ...x, sold: sold[x.id] || 0 })), orders: JSON.parse(JSON.stringify(os)), settings: { ...demo.settings } };
     }
     case 'saveOrder': {
@@ -543,6 +562,14 @@ function demoApi(action, p) {
       return { ok: true, id: x.id, img };
     }
     case 'deleteProduct': demo.products = demo.products.filter(x => x.id !== p.id); return { ok: true };
+    case 'savePromo': {
+      const d = JSON.parse(p.data); let x = d.id && demo.promos.find(y => y.id === d.id);
+      if (!x) { x = { id: uid('pm') }; demo.promos.push(x); }
+      const img = d.imgData || d.img || '';
+      Object.assign(x, d, { id: x.id, img }); delete x.imgData;
+      return { ok: true, id: x.id, img };
+    }
+    case 'deletePromo': demo.promos = demo.promos.filter(x => x.id !== p.id); return { ok: true };
     case 'saveEvent': {
       const d = JSON.parse(p.data); let x = d.id && demo.events.find(y => y.id === d.id);
       if (!x) { x = { id: uid('e'), sort: demo.events.length + 1, hidden: false }; demo.events.push(x); }
@@ -614,7 +641,10 @@ async function load(silent) {
     events = (j.events && j.events.length) ? j.events : [LEGACY_EVENT];
     collections = j.collections || LEGACY_COLS.slice();
     curEvent = j.event || events[0].id; hasEvents = !!j.events;
+    hasPromos = Array.isArray(j.promos);
     products = j.products; orders = j.orders.map(o => ({ ...o, time: fmtTime(o.time) })); settings = { ...DEFAULT_SETTINGS, ...j.settings };
+    promos = hasPromos ? j.promos.map(normPromo) : legacyPromos();
+    prefetchPromoImgs();
     setNet(demoMode() ? null : true, demoMode() ? 'โหมดทดลอง (ยังไม่ต่อชีต)' : 'ออนไลน์');
     $('banner').classList.toggle('hidden', !demoMode());
     $('banner').textContent = 'โหมดทดลอง: ยังไม่ได้ต่อ Google Sheet ออเดอร์จะหายเมื่อรีเฟรชหน้า ใส่ลิงก์ได้ที่ หลังบ้าน > ตั้งค่า';
@@ -699,19 +729,52 @@ function basketItems() {
     .map(p => ({ id: p.id, name: p.name, price: p.price, qty: qtyOf(p.id), cat: p.cat }));
 }
 const totalOf = items => items.reduce((s, i) => s + i.qty * i.price, 0);
-// ของแถมอัตโนมัติ: โปสการ์ด = ซื้อคอลคริสมาสครบทุกชิ้น (ตามจำนวนชุดที่ครบ), กระเป๋า = ทุกๆ bagPer บาท เฉพาะคอลเก่า
-const promoOff = k => String(settings['off' + k] || '') === '1';
-function giftsFor(items, ignoreOff = false) {
-  const out = [];
-  const xm = products.filter(p => p.cat === 'xmas' && !p.hidden);
-  if (xm.length && (ignoreOff || !promoOff('Postcard'))) {
-    const n = Math.min(...xm.map(p => (items.find(i => i.id === p.id) || { qty: 0 }).qty));
-    if (n > 0) out.push({ name: 'โปสการ์ด', qty: n });
-  }
-  const bags = (!ignoreOff && promoOff('Bag')) ? 0 : Math.floor(items.filter(i => i.cat === 'old').reduce((s, i) => s + i.qty * i.price, 0) / bagPer());
-  if (bags > 0) out.push({ name: 'กระเป๋าของแถม', qty: bags });
-  return out;
+// =====================================================================
+//  Promotion: เงื่อนไข (ซื้อครบทุกชิ้น/ครบ N ชิ้น/ครบ ฿N/อย่างน้อย 1 ชิ้น) -> ของแถม  ตั้งค่าที่หลังบ้านแท็บ Promotion เก็บเป็นรายอีเวนต์
+// =====================================================================
+const PROMO_MODES = { set: 'ซื้อครบทุกชิ้นที่เลือก (นับเป็นชุด)', qty: 'ซื้อครบ N ชิ้น', amount: 'ซื้อครบ ฿N', any: 'ซื้อสินค้าที่เลือกอย่างน้อย 1 ชิ้น', info: 'ไม่มีเงื่อนไข (แสดงข้อความอย่างเดียว)' };
+const LEGACY_ICON = { pm_postcard: '🎄', pm_bag: '👜' };
+const normPromo = x => {
+  const r = x.rule || {}, sh = x.show || {};
+  return { ...x, on: x.on !== false, name: x.name || '', text: x.text || '', img: x.img || '', sort: Number(x.sort) || 0,
+    rule: { cols: r.cols || [], items: r.items || [], mode: PROMO_MODES[r.mode] ? r.mode : 'info', n: Math.max(1, Number(r.n) || 1), repeat: !!r.repeat, gift: (r.gift && r.gift.name) ? { name: String(r.gift.name), qty: Math.max(1, Number(r.gift.qty) || 1) } : null },
+    show: { cart: !!sh.cart, thanks: !!sh.thanks, earned: !!sh.earned, banner: !!sh.banner, fit: sh.fit || '', icon: sh.icon || '' } };
+};
+// Code.gs เก่า (ยังไม่มีแท็บ Promotions): ใช้โปรเดิม 2 อันตามค่าที่เคยตั้ง (ปิด/เปิด + ยอดต่อกระเป๋า)
+const legacyOff = k => String(settings['off' + k] || '') === '1';
+const legacyPromos = () => [
+  normPromo({ id: 'pm_postcard', event: LEGACY_EVENT.id, name: 'ซื้อ Christmas Collection 2026 ครบทุกชิ้น แถมโปสการ์ด', on: !legacyOff('Postcard'), rule: { cols: ['xmas'], mode: 'set', n: 1, repeat: true, gift: { name: 'โปสการ์ด', qty: 1 } }, text: 'รับโปสการ์ดพิเศษฟรี! ยิ่งซื้อครบเป็นชุดยิ่งได้เพิ่ม', img: 'promo-postcard.jpg', show: { cart: true }, sort: 1 }),
+  normPromo({ id: 'pm_bag', event: LEGACY_EVENT.id, name: `Juyiy Merchandise ทุก ${baht(bagPer())} แถมกระเป๋า`, on: !legacyOff('Bag'), rule: { cols: ['old'], mode: 'amount', n: bagPer(), repeat: true, gift: { name: 'กระเป๋าของแถม', qty: 1 } }, text: `ซื้อ Juyiy Merchandise ครบทุก ${baht(bagPer())} รับกระเป๋าผ้าน่ารักๆ ฟรี 1 ใบ (ไม่รวม Christmas Collection และ Creambun.cat)`, img: 'promo-bag.jpg', show: { cart: true, fit: 'contain' }, sort: 2 }),
+];
+const promosOf = () => promos.filter(pr => pr.event === curEvent).sort((a, b) => a.sort - b.sort);
+const promoIcon = pr => pr.show.icon || LEGACY_ICON[pr.id] || '🎁';
+// สินค้าที่นับเข้าโปรนี้: ติ๊ก Collection = ทุกชิ้นใน Collection นั้น, ติ๊กสินค้า = เฉพาะชิ้น, ไม่ติ๊กอะไร = ทุกสินค้าในอีเวนต์
+const promoPool = pr => { const r = pr.rule, all = !r.cols.length && !r.items.length; return products.filter(p => !p.hidden && (all || r.cols.includes(p.cat) || r.items.includes(p.id))); };
+function promoCalc(pr, items) {
+  const r = pr.rule, pool = promoPool(pr), ids = new Set(pool.map(p => p.id)), n = r.n;
+  const lines = items.filter(i => ids.has(i.id)), qty = lines.reduce((s, i) => s + i.qty, 0), amt = lines.reduce((s, i) => s + i.qty * i.price, 0);
+  const qOf = id => (items.find(i => i.id === id) || { qty: 0 }).qty;
+  let times = 0, miss = 0;
+  if (r.mode === 'set') { const have = pool.map(p => qOf(p.id)); times = have.length ? Math.min(...have) : 0; miss = have.filter(q => q === 0).length; }
+  else if (r.mode === 'qty') times = Math.floor(qty / n);
+  else if (r.mode === 'amount') times = Math.floor(amt / n);
+  else if (r.mode === 'any') times = r.repeat ? qty : (qty > 0 ? 1 : 0);
+  if (!r.repeat && times > 1) times = 1;
+  if (r.mode === 'info') times = 0;
+  return { pool, qty, amt, times, miss };
 }
+// ของแถมของออเดอร์ (รวมของชื่อเดียวกัน) ignoreOff = นับแม้โปรถูกปิด (ใช้ตอนแก้ออเดอร์)
+function giftsFor(items, ignoreOff = false) {
+  const m = new Map();
+  promosOf().forEach(pr => {
+    const g = pr.rule.gift; if (!g || pr.rule.mode === 'info' || !(pr.on || ignoreOff)) return;
+    const q = promoCalc(pr, items).times * g.qty; if (q > 0) m.set(g.name, (m.get(g.name) || 0) + q);
+  });
+  return [...m].map(([name, qty]) => ({ name, qty }));
+}
+const earnedPromoIds = items => new Set(promosOf().filter(pr => pr.on && pr.rule.gift && promoCalc(pr, items).times > 0).map(pr => pr.id));
+function prefetchPromoImgs() { promos.forEach(pr => { if ((pr.img || '').startsWith('sheet:')) imgSrc(pr); }); }
+const promoPayload = (pr, extra = {}) => ({ id: pr.id, event: pr.event, name: pr.name, on: pr.on, rule: pr.rule, text: pr.text, img: pr.img, show: pr.show, sort: pr.sort, ...extra });
 const sigOf = items => items.map(i => i.id + ':' + i.qty).sort().join('|');
 
 function setQty(id, q, from) {
@@ -823,26 +886,40 @@ function onDataChanged() {
   basket.forEach((q, id) => { const p = pById(id); if (!p || p.hidden || isSoldOut(p)) basket.delete(id); else if (q > capFor(p)) basket.set(id, capFor(p)); });
   const sig = JSON.stringify([curEvent, colsOf().map(c => [c.id, c.name, c.desc, c.sort]), visibleProducts().map(p => [p.id, p.name, p.price, p.cat, p.img, p.sort])]);
   if (sig !== onDataChanged.sig) { onDataChanged.sig = sig; renderProducts(); } else syncCards();
-  renderCart();
+  renderPromoBanner(); renderCart();
   if (page === 'back' && !busy) renderTab();
 }
 
-// สรุปโปรโมชันใต้ยอดรวม (ก่อนกดจ่าย) · แต่ละแถวมี ⋮ สำหรับสลับ Sold out ของของแถม
+// สรุปโปรโมชันใต้ยอดรวม (ก่อนกดจ่าย) · แต่ละแถวมี ⋮ สำหรับปิด/เปิดโปรนั้น (ของแถมหมด)
+function promoRow(pr, items) {
+  const r = pr.rule, c = promoCalc(pr, items), g = r.gift, gn = g ? g.name : 'สิทธิ์โปรนี้', gq = g ? c.times * g.qty : 0, n = r.n;
+  if (r.mode === 'info') return { ok: false, s: pr.text };
+  if (!c.pool.length) return null;
+  let s;
+  if (c.times > 0) {
+    s = `ได้${gn} x${gq || c.times} แล้ว ✓`;
+    if (r.repeat && r.mode === 'qty') s += ` · อีก ${n - c.qty % n} ชิ้น ได้เพิ่ม`;
+    if (r.repeat && r.mode === 'amount') s += ` · อีก ${baht(n - c.amt % n)} ได้เพิ่ม`;
+  } else if (r.mode === 'set') s = c.qty > 0 ? `ขาดอีก ${c.miss} รายการ จะได้${gn}` : `เลือกให้ครบทุกชิ้น รับ${gn}ฟรี`;
+  else if (r.mode === 'qty') s = c.qty > 0 ? `ซื้อแล้ว ${c.qty}/${n} ชิ้น · อีก ${n - c.qty} ชิ้น ได้${gn}` : `ซื้อครบ ${n} ชิ้น รับ${gn}ฟรี`;
+  else if (r.mode === 'amount') s = c.amt > 0 ? `ซื้อแล้ว ${baht(c.amt)} · อีก ${baht(n - c.amt)} ได้${gn}` : `ซื้อครบ ${baht(n)} รับ${gn}ฟรี`;
+  else s = `ซื้อสินค้าที่ร่วมรายการ รับ${gn}ฟรี`;
+  return { ok: c.times > 0, s };
+}
 function renderPromoSum(items) {
-  const rows = [], xm = products.filter(p => p.cat === 'xmas' && !p.hidden), cn = colName;
-  if (xm.length) {
-    const have = xm.map(p => ({ p, q: (items.find(i => i.id === p.id) || { qty: 0 }).qty })), n = Math.min(...have.map(h => h.q));
-    const miss = have.filter(h => h.q === 0).length;
-    rows.push({ k: 'Postcard', ic: '🎄', ok: n > 0, t: `${cn('xmas')} ครบ ${xm.length} ชิ้น แถมโปสการ์ด`, s: n > 0 ? `ได้โปสการ์ด x${n} แล้ว ✓` : have.some(h => h.q > 0) ? `ขาดอีก ${miss} รายการ จะได้โปสการ์ด` : 'เลือกให้ครบทุกชิ้น รับโปสการ์ดฟรี' });
-  }
-  const old = items.filter(i => i.cat === 'old').reduce((s, i) => s + i.qty * i.price, 0), per = bagPer(), bags = Math.floor(old / per);
-  if (colsOf().some(c => c.id === 'old')) rows.push({ k: 'Bag', ic: '👜', ok: bags > 0, t: `${cn('old')} ทุก ${baht(per)} แถมกระเป๋า 1 ใบ`, s: bags > 0 ? `ได้กระเป๋า x${bags} แล้ว ✓ · อีก ${baht(per - old % per)} ได้เพิ่ม` : old > 0 ? `ซื้อแล้ว ${baht(old)} · อีก ${baht(per - old)} ได้กระเป๋า` : 'ซื้อครบ ' + baht(per) + ' รับกระเป๋าฟรี' });
-  $('promoSum').innerHTML = rows.map(r => {
-    const off = promoOff(r.k);
-    return `<div class="pr ${off ? 'off' : r.ok ? 'ok' : ''}" data-k="${r.k}"><div class="ic">${r.ic}</div><div><b>${esc(r.t)}</b><span>${off ? 'ของแถมหมดแล้ว' : esc(r.s)}</span></div>
+  const rows = promosOf().filter(pr => pr.show.cart).map(pr => ({ pr, i: promoRow(pr, items) })).filter(x => x.i);
+  $('promoSum').innerHTML = rows.map(({ pr, i }) => {
+    const off = !pr.on;
+    return `<div class="pr ${off ? 'off' : i.ok ? 'ok' : ''}" data-k="${esc(pr.id)}"><div class="ic">${esc(promoIcon(pr))}</div><div><b>${esc(pr.name)}</b><span>${off ? 'ปิดโปรอยู่ (ของแถมหมด)' : esc(i.s)}</span></div>
       <button class="pdot" aria-label="ตัวเลือก">⋮</button>
-      <div class="pmenu hidden"><div class="tog" data-so="${r.k}"><span>Sold out</span><span class="sw ${off ? 'on' : ''}"></span></div></div></div>`;
+      <div class="pmenu hidden"><div class="tog" data-so="${esc(pr.id)}"><span>ปิดโปรนี้ / ของแถมหมด</span><span class="sw ${off ? 'on' : ''}"></span></div></div></div>`;
   }).join('');
+}
+async function setPromoOn(pr, on) {
+  const prev = pr.on; pr.on = on;
+  if (!hasPromos) { const key = pr.id === 'pm_postcard' ? 'offPostcard' : 'offBag', v = on ? '' : '1'; settings[key] = v; promos = legacyPromos(); syncAll(); try { await api('setSetting', { k: key, v }); } catch (er) { settings[key] = on ? '1' : ''; promos = legacyPromos(); syncAll(); throw er; } return; }
+  syncAll();
+  try { await api('savePromo', { data: JSON.stringify(promoPayload(pr)) }); } catch (er) { pr.on = prev; syncAll(); throw er; }
 }
 $('promoSum').addEventListener('click', async e => {
   const dot = e.target.closest('.pdot'), tg = e.target.closest('[data-so]');
@@ -851,12 +928,17 @@ $('promoSum').addEventListener('click', async e => {
     document.querySelectorAll('.pmenu').forEach(x => x.classList.add('hidden')); if (open) m.classList.remove('hidden'); return;
   }
   if (tg) {
-    const key = 'off' + tg.dataset.so, v = promoOff(tg.dataset.so) ? '' : '1';
-    settings[key] = v; syncAll();
-    try { await api('setSetting', { k: key, v }); toast(v ? 'ตั้งของแถมเป็น Sold out แล้ว' : 'เปิดแจกของแถมแล้ว'); }
-    catch (er) { settings[key] = v ? '' : '1'; syncAll(); toast('บันทึกไม่สำเร็จ: ' + er.message, 4000); }
+    const pr = promos.find(x => x.id === tg.dataset.so); if (!pr) return;
+    try { await setPromoOn(pr, !pr.on); toast(pr.on ? 'เปิดแจกของแถมแล้ว' : 'ปิดโปรนี้แล้ว (ของแถมหมด)'); }
+    catch (er) { toast('บันทึกไม่สำเร็จ: ' + er.message, 4000); }
   }
 });
+// แบนเนอร์โปรโมชันเหนือรายการสินค้า (เฉพาะโปรที่ติ๊ก "หน้าสินค้า")
+function renderPromoBanner() {
+  const box = $('promoBanner'), list = promosOf().filter(pr => pr.on && pr.show.banner);
+  box.classList.toggle('hidden', !list.length);
+  box.innerHTML = list.map(pr => `<div class="pb">${pr.img ? thumb({ img: pr.img, name: pr.name || 'P' }, pr.show.fit) : `<div class="ph">${esc(promoIcon(pr))}</div>`}<div><b>${esc(pr.name)}</b><span>${esc(pr.text)}</span></div></div>`).join('');
+}
 document.addEventListener('click', e => { if (!e.target.closest('.pmenu') && !e.target.closest('.pdot')) document.querySelectorAll('.pmenu').forEach(x => x.classList.add('hidden')); });
 
 // เอฟเฟกต์ภาพบินเข้าตะกร้า
@@ -938,6 +1020,7 @@ $('btnPayClose').onclick = () => $('payModal').classList.add('hidden');
 document.addEventListener('keydown', e => { if (e.key === 'Escape') { $('payModal').classList.add('hidden'); $('pinModal').classList.add('hidden'); closePromo(); if (!$('thanksModal').classList.contains('hidden')) closeThanks(); } });
 
 function doneUi(q, note) {
+  promoEarned = earnedPromoIds(basketItems());   // ออเดอร์นี้ได้สิทธิ์โปรไหนบ้าง (ใช้กับ pop-up หลังซื้อเสร็จ)
   $('payModal').classList.add('hidden');
   basket = new Map(); cur = freshCur(); $('custName').value = '';
   syncAll(); load(true);
@@ -965,17 +1048,15 @@ function showThanks(q, note) {
 function closeThanks() {
   clearTimeout(showThanks.t);
   if ($('thanksModal').classList.contains('hidden')) return;
-  $('thanksModal').classList.add('hidden'); if (SHOW_PROMO_POPUP) openPromo();
+  $('thanksModal').classList.add('hidden'); if (promoSlides().length) openPromo();
 }
 $('thanksModal').onclick = closeThanks;
 
 // ---------- โปรโมชัน: การ์ดซ้อนกัน ปัดขวา (หรือซ้าย) เพื่อดูอันถัดไป กด × ปิดได้ทันที ----------
-const SHOW_PROMO_POPUP = false;   // true = เปิดป๊อปอัพโฆษณาโปรโมชันหลังขอบคุณ (ตอนนี้ปิดไว้)
-const promoSlidesAll = () => [
-  { badge: 'ของแถม', t: 'ซื้อ Christmas Collection 2026 ครบ ' + Math.max(3, products.filter(p => p.cat === 'xmas' && !p.hidden).length) + ' ชิ้น', d: 'รับโปสการ์ดพิเศษฟรี! ยิ่งซื้อครบเป็นชุดยิ่งได้เพิ่ม', img: 'promo-postcard.jpg' },
-  { badge: 'โปรกระเป๋า', t: `Juyiy Merchandise ทุก ${baht(bagPer())} แถมกระเป๋า`, d: `ซื้อ Juyiy Merchandise ครบทุก ${baht(bagPer())} รับกระเป๋าผ้าน่ารักๆ ฟรี 1 ใบ (ไม่รวม Christmas Collection และ Creambun.cat)`, img: 'promo-bag.jpg', fit: 'contain' },
-];
-const promoSlides = () => promoSlidesAll().filter((_, i) => !(i === 0 && promoOff('Postcard')) && !(i === 1 && promoOff('Bag')));
+// โปรที่ติ๊ก "Pop-up หลังซื้อเสร็จ" ขึ้นทุกออเดอร์ · "เฉพาะคนที่ได้สิทธิ์" ขึ้นเมื่อออเดอร์นั้นได้ของแถมจากโปรนี้
+let promoEarned = new Set();
+const promoSlides = () => promosOf().filter(pr => pr.on && (pr.show.thanks || (pr.show.earned && promoEarned.has(pr.id))))
+  .map(pr => ({ badge: pr.rule.gift && pr.rule.mode !== 'info' ? 'ของแถม' : 'โปรโมชัน', t: pr.name, d: pr.text, img: pr.img, fit: pr.show.fit, emoji: promoIcon(pr) }));
 let promoIdx = 0, promoList = [];
 function openPromo() {
   promoList = promoSlides(); promoIdx = 0; if (!promoList.length) return;
@@ -987,7 +1068,7 @@ function buildPromo() {
   const st = $('pstack'); st.innerHTML = '';
   promoList.forEach((p, i) => {
     const c = document.createElement('div'); c.className = 'pcard'; c.dataset.i = i;
-    const visual = p.imgs ? `<div class="tri">${p.imgs.map(x => `<img src="${legacyImg(x)}" alt="">`).join('')}</div>` : p.img ? `<img class="${p.fit || ''}" src="${legacyImg(p.img)}" alt="">` : `<div class="big">${p.emoji || '🎁'}</div>`;
+    const src = p.img ? imgSrc({ img: p.img }) : '', visual = src ? `<img class="${p.fit || ''}" src="${esc(src)}" alt="">` : `<div class="big">${esc(p.emoji || '🎁')}</div>`;
     c.innerHTML = `<div class="pimg"><span class="pbadge">${esc(p.badge)}</span>${visual}</div><div class="ptext"><h3>${esc(p.t)}</h3><p>${esc(p.d)}</p></div>`;
     st.appendChild(c); wireSwipe(c);
   });
@@ -1392,6 +1473,7 @@ function renderTab() {
   if (tab === 'orders') renderOrdersTab(body);
   else if (tab === 'event') { if (!document.activeElement || !body.contains(document.activeElement)) renderEventTab(body); }
   else if (tab === 'products') { if (!document.activeElement || !body.contains(document.activeElement)) renderProductsTab(body); }
+  else if (tab === 'promo') { if (!document.activeElement || !body.contains(document.activeElement)) renderPromoTab(body); }
   else if (tab === 'report') renderReport(body);
   else if (tab === 'settings') { if (!body.querySelector('#setUrl')) renderSettings(body); }
   else if (tab === 'print') { if (!body.querySelector('#psDelay')) renderPrintTab(body); }
@@ -1546,7 +1628,7 @@ async function switchEvent(id) {
 }
 function pruneImgCache() {
   try {
-    const keep = new Set(products.filter(p => (p.img || '').startsWith('sheet:')).map(p => 'juipos_im_' + p.img.slice(6)));
+    const keep = new Set(products.concat(promos).filter(p => (p.img || '').startsWith('sheet:')).map(p => 'juipos_im_' + p.img.slice(6)));
     for (let i = localStorage.length - 1; i >= 0; i--) { const k = localStorage.key(i); if (k && k.startsWith('juipos_im_') && !keep.has(k)) localStorage.removeItem(k); }
   } catch (e) {}
 }
@@ -1671,6 +1753,143 @@ async function fileToThumb(file, side = 420, maxChars = 44000) {
     if (q > 0.55) q -= 0.09; else side = Math.round(side * 0.85);
   }
   throw new Error('ย่อรูปให้เล็กพอไม่ได้');
+}
+
+// ---------- Promotion (หลังบ้าน) ----------
+const SHOW_LABELS = { cart: 'ตะกร้า', thanks: 'Pop-up หลังซื้อเสร็จ', earned: 'Pop-up หลังซื้อเสร็จ (เฉพาะคนที่ได้สิทธิ์)', banner: 'หน้าสินค้า (แบนเนอร์ด้านบน)' };
+function promoSummaryLines(pr) {
+  const r = pr.rule, cn = r.cols.map(id => colName(id)).filter(Boolean), nIt = r.items.length;
+  const scope = (!r.cols.length && !r.items.length) ? 'ทุกสินค้าในอีเวนต์' : [cn.length ? 'Collection: ' + cn.join(', ') : '', nIt ? `สินค้าเฉพาะ ${nIt} ชิ้น` : ''].filter(Boolean).join(' + ');
+  const cond = { set: 'ซื้อครบทุกชิ้นที่เลือก', qty: `ซื้อครบ ${r.n} ชิ้น`, amount: `ซื้อครบ ${baht(r.n)}`, any: 'ซื้ออย่างน้อย 1 ชิ้น', info: 'ไม่มีเงื่อนไข' }[r.mode];
+  const rew = r.gift && r.mode !== 'info' ? `${r.gift.name} x${r.gift.qty}${r.repeat ? ' (ได้ซ้ำตามจำนวนที่ครบ)' : ''}` : 'ไม่มีของแถม (แสดงข้อความ)';
+  const sh = Object.keys(SHOW_LABELS).filter(k => pr.show[k]).map(k => SHOW_LABELS[k]);
+  return [['ใช้กับ', scope], ['เงื่อนไข', cond], ['ได้', rew], ['แสดงที่', sh.length ? sh.join(' · ') : 'ไม่แสดง (นับของแถมอย่างเดียว)']];
+}
+function renderPromoTab(body) {
+  const list = promosOf();
+  body.innerHTML = `<div class="row" style="margin-bottom:6px"><button class="btn" id="pmAdd" ${hasPromos ? '' : 'disabled'}>+ เพิ่ม Promotion</button><button class="btn sec" id="pmImp" ${hasPromos ? '' : 'disabled'}>ดึงจาก Event อื่น</button>
+    <span class="note">Event: <b>${esc(curEventObj().name)}</b> · เปิด/ปิดและเงื่อนไขบันทึกแยกตามอีเวนต์ · ของแถมที่ได้จะลงในออเดอร์และใบจัดสินค้าให้อัตโนมัติ</span></div>
+    ${hasPromos ? '' : '<div class="note" style="color:var(--red);margin:6px 0">Code.gs ยังเป็นเวอร์ชันเก่า (ยังไม่มีแท็บ Promotions) วางโค้ดใหม่แล้ว Deploy เป็น New version ก่อนจึงจะแก้ Promotion ได้ ตอนนี้ใช้โปรเดิมไปก่อน</div>'}
+    <div id="pmList"></div>`;
+  const box = $('pmList');
+  if (!list.length) box.innerHTML = '<div class="note" style="margin:10px 0">ยังไม่มี Promotion ใน Event นี้ กด "+ เพิ่ม Promotion" หรือ "ดึงจาก Event อื่น"</div>';
+  list.forEach(pr => {
+    const el = document.createElement('div'); el.className = 'pmc' + (pr.on ? '' : ' off');
+    const bad = pr.rule.cols.some(id => !colsOf().some(c => c.id === id));
+    el.innerHTML = `${pr.img ? thumb({ img: pr.img, name: pr.name || 'P' }, pr.show.fit) : `<div class="ph">${esc(promoIcon(pr))}</div>`}<div>
+      <h4>${esc(pr.name || '(ไม่มีชื่อ)')}</h4>
+      ${promoSummaryLines(pr).map(([k, v]) => `<div class="ln"><b>${k}</b> ${esc(v)}</div>`).join('')}
+      ${pr.text ? `<div class="ln" style="font-style:italic">“${esc(pr.text)}”</div>` : ''}
+      ${bad ? '<div class="note" style="color:var(--red)">มี Collection ที่ไม่มีใน Event นี้แล้ว กดแก้ไขเพื่อเลือกใหม่</div>' : ''}
+      <div class="acts"><div class="tog" data-on><span>เปิดใช้</span><span class="sw ${pr.on ? 'on' : ''}"></span></div>
+        <button class="linkbtn" data-edit ${hasPromos ? '' : 'disabled'}>แก้ไข</button><button class="linkbtn" data-del ${hasPromos ? '' : 'disabled'}>ลบ</button></div></div>`;
+    el.querySelector('[data-on]').onclick = async () => {
+      try { await setPromoOn(pr, !pr.on); renderPromoTab($('tabBody')); toast(pr.on ? 'เปิดโปรแล้ว' : 'ปิดโปรแล้ว'); }
+      catch (e) { toast('บันทึกไม่สำเร็จ: ' + e.message, 4000); renderPromoTab($('tabBody')); }
+    };
+    el.querySelector('[data-edit]').onclick = () => openPromoModal(pr);
+    el.querySelector('[data-del]').onclick = async () => {
+      if (!confirm(`ลบโปร "${pr.name}" ?`)) return;
+      try { await api('deletePromo', { id: pr.id }); promos = promos.filter(x => x.id !== pr.id); renderPromoTab($('tabBody')); syncAll(); renderPromoBanner(); toast('ลบโปรแล้ว'); load(true); }
+      catch (e) { toast('ลบไม่สำเร็จ: ' + e.message, 4000); }
+    };
+    box.appendChild(el);
+  });
+  $('pmAdd').onclick = () => openPromoModal(null);
+  $('pmImp').onclick = openPromoPick;
+}
+function openPromoModal(src) {
+  const pr = src ? JSON.parse(JSON.stringify(src)) : normPromo({ id: '', event: curEvent, name: '', on: true, rule: { mode: 'set', n: 1, repeat: true, gift: { name: '', qty: 1 } }, text: '', img: '', show: { cart: true }, sort: promosOf().length + 1 });
+  const r = pr.rule, cols = colsOf(), known = new Set(cols.map(c => c.id));
+  const sortedP = products.slice().sort((a, b) => a.sort - b.sort);
+  const groups = cols.map(c => ({ id: c.id, name: c.name, list: sortedP.filter(p => p.cat === c.id) })).concat(sortedP.some(p => !known.has(p.cat)) ? [{ id: '_', name: 'อื่นๆ', list: sortedP.filter(p => !known.has(p.cat)) }] : []);
+  let imgData = '', imgGone = false;
+  const m = modal(`<h3 style="margin-top:0">${src ? 'แก้ไข' : 'เพิ่ม'} Promotion</h3>
+    <label class="field">ชื่อโปรโมชัน</label><input class="inp w" id="pmName" value="${esc(pr.name)}" placeholder="เช่น ซื้อครบ 3 ชิ้น แถมโปสการ์ด">
+    <div class="chkrow"><input type="checkbox" id="pmOn" ${pr.on ? 'checked' : ''}><label for="pmOn">เปิดใช้งานโปรนี้ (Event นี้)</label></div>
+    <h4 style="margin:14px 0 4px">1) สินค้าที่ร่วมโปร</h4>
+    <div class="note" style="margin:0 0 4px">ติ๊ก Collection = ทุกชิ้นใน Collection นั้น · ติ๊กสินค้าเพิ่มเฉพาะชิ้นได้ · ไม่ติ๊กอะไรเลย = ทุกสินค้าในอีเวนต์</div>
+    <div style="max-height:220px;overflow:auto" id="pmScope">${groups.length ? groups.map(g => `<div class="pkcol"><label class="chkrow" style="margin:2px 0"><input type="checkbox" ${g.id === '_' ? 'disabled' : `data-col="${esc(g.id)}"`} ${r.cols.includes(g.id) ? 'checked' : ''}><b>${esc(g.name)}</b> <span class="note">${g.list.length} รายการ</span></label>${g.list.map(p => `<label class="pkit"><input type="checkbox" data-pid="${esc(p.id)}" ${r.items.includes(p.id) ? 'checked' : ''}>${esc(p.name)} <span class="note">${baht(p.price)}</span></label>`).join('')}</div>`).join('') : '<div class="note">ยังไม่มี Collection/สินค้าใน Event นี้</div>'}</div>
+    <h4 style="margin:14px 0 4px">2) เงื่อนไข</h4>
+    <select class="inp w" id="pmMode">${Object.entries(PROMO_MODES).map(([k, v]) => `<option value="${k}" ${r.mode === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
+    <div id="pmNRow" class="row" style="margin-top:6px"><div><label class="field" id="pmNLab">จำนวน</label><input class="inp" id="pmN" type="number" min="1" value="${r.n}" style="max-width:140px"></div></div>
+    <div class="chkrow" id="pmRepRow"><input type="checkbox" id="pmRep" ${r.repeat ? 'checked' : ''}><label for="pmRep" id="pmRepLab">ได้ซ้ำ</label></div>
+    <div id="pmGiftBox"><h4 style="margin:14px 0 4px">3) ได้อะไร</h4>
+      <div class="row"><div style="flex:2;min-width:160px"><label class="field">ชื่อของแถม (พิมพ์ลงใบจัดสินค้า)</label><input class="inp w" id="pmGift" value="${esc(r.gift ? r.gift.name : '')}" placeholder="เช่น โปสการ์ด"></div>
+        <div style="flex:1;min-width:90px"><label class="field">จำนวน/ครั้ง</label><input class="inp w" id="pmGQ" type="number" min="1" value="${r.gift ? r.gift.qty : 1}"></div></div></div>
+    <h4 style="margin:14px 0 4px">ข้อความ + รูป</h4>
+    <label class="field">ข้อความโปรโมชัน (แสดงใน pop-up/แบนเนอร์)</label><textarea class="inp w" id="pmText" rows="3" placeholder="เช่น ซื้อครบ 3 ชิ้น รับโปสการ์ดพิเศษฟรี!">${esc(pr.text)}</textarea>
+    <div class="row"><div style="width:90px"><label class="field">ไอคอน</label><input class="inp w" id="pmIcon" value="${esc(pr.show.icon)}" placeholder="🎁"></div>
+      <div><label class="field">การจัดรูป</label><select class="inp" id="pmFit"><option value="" ${pr.show.fit ? '' : 'selected'}>เต็มกรอบ (ครอปได้)</option><option value="contain" ${pr.show.fit === 'contain' ? 'selected' : ''}>พอดีรูป (ไม่ครอป)</option></select></div></div>
+    <label class="field">รูปโปรโมชัน</label>
+    <div class="imgpick"><div class="pv" id="pmPv">${pr.img ? thumb({ img: pr.img, name: pr.name || 'P' }) : 'ยังไม่มีรูป'}</div><div><input type="file" id="pmFile" accept="image/*"><div><button class="linkbtn" id="pmRmImg" type="button">ลบรูป</button></div></div></div>
+    <h4 style="margin:14px 0 4px">เลือกที่จะให้แสดง</h4>
+    ${Object.entries(SHOW_LABELS).map(([k, v]) => `<div class="chkrow"><input type="checkbox" id="pmS_${k}" ${pr.show[k] ? 'checked' : ''}><label for="pmS_${k}">${v}</label></div>`).join('')}
+    <div class="note" style="margin:2px 0">ติ๊กได้หลายที่ · ถ้าไม่ติ๊กเลย โปรยังนับของแถมให้ แต่ไม่ขึ้นหน้าจอ</div>
+    <div class="row" style="margin-top:14px"><button class="btn ok" id="pmSave" style="flex:1">บันทึก</button><button class="btn sec" data-x>ยกเลิก</button></div>
+    <div class="note" id="pmErr" style="color:var(--red)"></div>`, 'min(640px,100%)');
+  const $m = q => m.querySelector(q);
+  const syncMode = () => {
+    const md = $m('#pmMode').value;
+    $m('#pmNRow').classList.toggle('hidden', !(md === 'qty' || md === 'amount'));
+    $m('#pmNLab').textContent = md === 'amount' ? 'ยอดซื้อ (บาท)' : 'จำนวนชิ้น';
+    $m('#pmRepRow').classList.toggle('hidden', md === 'info');
+    $m('#pmRepLab').textContent = { set: 'ได้ซ้ำตามจำนวนชุดที่ครบ', qty: 'ได้ซ้ำทุกครั้งที่ครบ (ทุก N ชิ้น)', amount: 'ได้ซ้ำทุกครั้งที่ครบ (ทุก ฿N)', any: 'ได้ซ้ำตามจำนวนชิ้นที่ซื้อ' }[md] || 'ได้ซ้ำ';
+    $m('#pmGiftBox').classList.toggle('hidden', md === 'info');
+  };
+  $m('#pmMode').onchange = syncMode; syncMode();
+  $m('#pmFile').onchange = async e => {
+    const f = e.target.files[0]; if (!f) return;
+    try { imgData = await fileToThumb(f); imgGone = false; $m('#pmPv').innerHTML = `<img src="${imgData}" style="width:100%;height:100%;object-fit:cover" alt="">`; $m('#pmErr').textContent = ''; }
+    catch (err) { imgData = ''; $m('#pmErr').textContent = err.message; }
+  };
+  $m('#pmRmImg').onclick = () => { imgData = ''; imgGone = true; $m('#pmFile').value = ''; $m('#pmPv').textContent = 'ยังไม่มีรูป'; };
+  $m('#pmSave').onclick = async () => {
+    const name = $m('#pmName').value.trim(), md = $m('#pmMode').value, gname = $m('#pmGift').value.trim();
+    if (!name) { $m('#pmErr').textContent = 'ใส่ชื่อโปรโมชันก่อน'; return; }
+    if (md !== 'info' && !gname) { $m('#pmErr').textContent = 'ใส่ชื่อของแถม (หรือเลือกเงื่อนไข "แสดงข้อความอย่างเดียว")'; return; }
+    const n = Math.max(1, Number($m('#pmN').value) || 1);
+    const data = { id: pr.id, event: pr.event, name, on: $m('#pmOn').checked, sort: pr.sort,
+      rule: { cols: [...m.querySelectorAll('[data-col]:checked')].map(x => x.dataset.col), items: [...m.querySelectorAll('[data-pid]:checked')].map(x => x.dataset.pid), mode: md, n, repeat: $m('#pmRep').checked, gift: md === 'info' ? null : { name: gname, qty: Math.max(1, Number($m('#pmGQ').value) || 1) } },
+      text: $m('#pmText').value.trim(), img: imgGone ? '' : pr.img,
+      show: { cart: $m('#pmS_cart').checked, thanks: $m('#pmS_thanks').checked, earned: $m('#pmS_earned').checked, banner: $m('#pmS_banner').checked, fit: $m('#pmFit').value, icon: $m('#pmIcon').value.trim() } };
+    if (imgData) data.imgData = imgData;
+    const btn = $m('#pmSave'); btn.disabled = true; btn.textContent = 'กำลังบันทึก...';
+    try {
+      const rs = await api('savePromo', { data: JSON.stringify(data) });
+      if (imgData && rs.img && rs.img.startsWith('sheet:')) imgPut(rs.img.slice(6), imgData);
+      m.remove(); await load(true); renderPromoTab($('tabBody')); toast(`บันทึกโปร "${name}" แล้ว`);
+    } catch (e) { btn.disabled = false; btn.textContent = 'บันทึก'; $m('#pmErr').textContent = 'ไม่สำเร็จ: ' + e.message; }
+  };
+}
+// ดึง Promotion ที่เคยสร้างในอีเวนต์อื่น: Collection จับคู่ตามชื่อ, สินค้าเฉพาะชิ้นต้องเลือกใหม่ (ถ้าเลือกใหม่ไม่ได้ จะปิดโปรไว้ก่อน)
+function openPromoPick() {
+  const others = events.filter(e => e.id !== curEvent && promos.some(p => p.event === e.id));
+  const m = modal(`<h3 style="margin-top:0">ดึง Promotion จาก Event อื่น</h3>
+    <div style="max-height:320px;overflow:auto">${others.length ? others.map(e => `<div class="grp">${esc(e.name)}</div>` + promos.filter(p => p.event === e.id).map(p => `<label class="pickrow"><input type="checkbox" data-pmid="${esc(p.id)}"><div><b>${esc(p.name)}</b><div class="note" style="margin:0">${esc(promoSummaryLines(p)[1][1])} · ${esc(promoSummaryLines(p)[2][1])}</div></div></label>`).join('')).join('') : '<div class="note">ยังไม่มี Promotion ในอีเวนต์อื่น</div>'}</div>
+    <div class="row" style="margin-top:10px"><button class="btn" id="ppOk">ดึงที่ติ๊กเลือก</button><button class="btn sec" data-x>ยกเลิก</button></div>
+    <div class="note">ระบบจับคู่ Collection ตามชื่อ ถ้า Event นี้ไม่มี Collection ชื่อเดียวกัน หรือโปรเลือกเฉพาะสินค้า โปรที่ดึงมาจะถูกปิดไว้ แล้วให้กดแก้ไขเลือกสินค้าใหม่</div>
+    <div class="note" id="ppErr" style="color:var(--red)"></div>`);
+  m.querySelector('#ppOk').onclick = async () => {
+    const picks = [...m.querySelectorAll('[data-pmid]:checked')].map(x => promos.find(p => p.id === x.dataset.pmid)).filter(Boolean);
+    if (!picks.length) { m.querySelector('#ppErr').textContent = 'ติ๊กเลือกโปรที่จะดึงก่อน'; return; }
+    const btn = m.querySelector('#ppOk'); btn.disabled = true; btn.textContent = 'กำลังดึง...';
+    try {
+      let needFix = 0;
+      for (const src of picks) {
+        const r = src.rule, mapped = r.cols.map(id => { const sc = collections.find(c => c.id === id); const t = sc && colsOf().find(c => c.name.trim().toLowerCase() === sc.name.trim().toLowerCase()); return t ? t.id : ''; }).filter(Boolean);
+        const hadScope = r.cols.length + r.items.length > 0, lost = hadScope && !mapped.length;
+        if (lost || r.items.length) needFix++;
+        let imgData = ''; if ((src.img || '').startsWith('sheet:')) { const k = src.img.slice(6); imgData = imgGet(k) || ((await api('img', { k })).data || ''); }
+        const data = { id: '', event: curEvent, name: src.name, on: lost ? false : src.on, sort: promosOf().length + 1, rule: { ...r, cols: mapped, items: [] }, text: src.text, img: imgData ? '' : src.img, show: { ...src.show } };
+        if (imgData) data.imgData = imgData;
+        const rs = await api('savePromo', { data: JSON.stringify(data) });
+        if (imgData && rs.img && rs.img.startsWith('sheet:')) imgPut(rs.img.slice(6), imgData);
+        promos.push(normPromo({ ...data, id: rs.id, img: rs.img || data.img }));   // กันดึงซ้ำเร็วๆ ก่อน load รอบถัดไป
+      }
+      m.remove(); await load(true); renderPromoTab($('tabBody')); toast(`ดึง ${picks.length} โปรแล้ว${needFix ? ` · ${needFix} โปรต้องเลือก Collection/สินค้าใหม่ (กดแก้ไข)` : ''}`, 4500);
+    } catch (e) { btn.disabled = false; btn.textContent = 'ดึงที่ติ๊กเลือก'; m.querySelector('#ppErr').textContent = 'ไม่สำเร็จ: ' + e.message; }
+  };
 }
 
 // ---------- สินค้า ----------
@@ -1815,7 +2034,7 @@ function renderSettings(body) {
     <div class="row" style="margin-top:10px"><button class="btn" id="btnSaveConn">บันทึกและโหลดใหม่</button><span class="note" id="connNote">${demoMode() ? 'ตอนนี้เป็นโหมดทดลอง' : 'เชื่อมแล้ว'}</span></div></div>
   <div class="bcard"><h4>ร้านค้า</h4>
     <div class="row"><div><label class="field">ซื้อได้ไม่เกิน (ชิ้น/รายการ)</label><input class="inp" id="setMax" type="number" min="1" value="${esc(settings.maxPerItem)}"></div>
-      <div><label class="field">กระเป๋า 1 ใบ ต่อทุก (บาท, เฉพาะ Juyiy Merchandise)</label><input class="inp" id="setBag" type="number" min="1" value="${esc(settings.bagPer)}"></div></div>
+      <div class="note" style="align-self:end">โปรแถมกระเป๋า/โปสการ์ด ตั้งที่แท็บ Promotion</div></div>
     <label class="field">รายชื่อคนรับยอด (คั่นด้วย ,)</label><input class="inp w" id="setCk" value="${esc(settings.checkers)}">
     <label class="field">PIN เข้าหลังบ้าน (เว้นว่าง = ไม่ต้องใส่)</label><input class="inp" id="setPin" value="${esc(settings.pin)}" style="max-width:200px">
     <div class="row" style="margin-top:10px"><button class="btn" id="btnSaveShop">บันทึก</button><span class="note" id="shopNote"></span></div></div>
@@ -1834,7 +2053,7 @@ function renderSettings(body) {
   };
   $('btnSaveShop').onclick = async () => {
     try {
-      const kv = { maxPerItem: String(Math.max(1, Number($('setMax').value) || 3)), bagPer: String(Math.max(1, Number($('setBag').value) || 200)), checkers: $('setCk').value.trim(), pin: $('setPin').value.trim() };
+      const kv = { maxPerItem: String(Math.max(1, Number($('setMax').value) || 3)), checkers: $('setCk').value.trim(), pin: $('setPin').value.trim() };
       for (const k in kv) await api('setSetting', { k, v: kv[k] });
       Object.assign(settings, kv); backUnlocked = true; $('shopNote').textContent = 'บันทึกแล้ว ✓'; syncAll(); syncCards();
     } catch (e) { $('shopNote').textContent = 'ไม่สำเร็จ: ' + e.message; }
@@ -1877,7 +2096,7 @@ setPrinterUi();
 renderProducts(); renderCart();
 await load(false);
 setInterval(() => { if (!busy && $('payModal').classList.contains('hidden') && !document.activeElement?.closest?.('#tabBody')) load(true); }, POLL_MS);
-window.__pos = { get state() { return { products, orders, basket, cur, settings }; }, PS, printer };
+window.__pos = { get state() { return { products, orders, basket, cur, settings, promos }; }, PS, printer };
 </script>
 </body>
 </html>
